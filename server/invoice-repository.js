@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { sanitizeLine } from './invoice-formatting.js'
 import { roundCurrency } from './invoice-rules.js'
 import { safeEqual } from './secret-utils.js'
 import { invoiceServiceFee, paymentPassword } from './config.js'
-import { deleteInvoiceArtifacts } from './invoice-artifacts.js'
+import { invoiceArtifactPaths } from './invoice-artifacts.js'
+import { prepareDeletion, publishFiles, finishPublication } from './invoice-publication.js'
 import {
   normalizeCodeField,
   normalizeGstin,
@@ -198,7 +200,7 @@ function resolveShipToOptionIdFromSnapshot(buyer, shipToNameSnapshot, shipToAddr
       sanitizeLine(option.shipToAddress).toUpperCase() === snapshotAddress,
   )
 
-  return matched?.id || defaultShipToOptionId(buyer)
+  return matched?.id || 'saved_ship_to'
 }
 
 async function readBuyers() {
@@ -346,6 +348,7 @@ async function readInvoiceDraft(invoiceKey) {
       taxable_value,
       cgst,
       sgst,
+      taxable_after_gst,
       total
     FROM invoices
     WHERE invoice_key = ?
@@ -408,9 +411,12 @@ async function readInvoiceDraft(invoiceKey) {
     return {
       id: `saved-line-${lineIndex}-${line.item_code}`,
       itemCode: line.item_code,
+      storedBags: line.bags,
+      storedPackSize: line.bottles_per_bag,
+      storedDescription: line.item_description_snapshot,
       bags: bags,
       bottlesPerBag: bottlesPerBag,
-      quantity: Number(line.quantity || (bags * bottlesPerBag)),
+      quantity: Number(line.quantity ?? (bags * bottlesPerBag)),
       grossRate: Number(line.gross_rate || 0),
       amount: Number(line.amount || 0),
       nonTaxableRate: Number(line.non_taxable_rate || 0),
@@ -429,6 +435,8 @@ async function readInvoiceDraft(invoiceKey) {
   })
 
   const savedTotals = {
+    amount: Number(invoice.amount),
+    taxableAfterGst: Number(invoice.taxable_after_gst),
     quantity: Number(invoice.quantity || 0),
     taxableValue: Number(invoice.taxable_value || 0),
     nonTaxableValue: Number(invoice.non_taxable_value || 0),
@@ -438,6 +446,7 @@ async function readInvoiceDraft(invoiceKey) {
   }
 
   return {
+    editRevision: createHash('sha256').update(JSON.stringify([invoice, lines])).digest('hex'),
     invoiceNumber: invoice.invoice_number,
     invoiceKey: invoice.invoice_key,
     invoiceDate: invoice.invoice_date,
@@ -513,6 +522,7 @@ async function deleteInvoiceHistory(invoiceKey) {
     throw error
   }
 
+  const journal = prepareDeletion(invoiceArtifactPaths(invoice.invoice_date, invoice.invoice_key))
   const removeInvoice = withTransaction((payload, invoiceMeta) => {
     db.prepare('DELETE FROM invoice_lines WHERE invoice_number = ?').run(payload.invoice_number)
     db.prepare('DELETE FROM eway_invoice_distances WHERE invoice_key = ?').run(payload.invoice_key)
@@ -522,10 +532,19 @@ async function deleteInvoiceHistory(invoiceKey) {
       SET next_serial = ?
       WHERE financial_year = ?
     `).run(invoiceMeta.serial, invoiceMeta.financialYear)
+    publishFiles(journal, db)
   })
-  removeInvoice(invoice, parsed)
-
-  await deleteInvoiceArtifacts(invoice.invoice_date, invoice.invoice_key)
+  try {
+    removeInvoice(invoice, parsed)
+  } catch (error) {
+    finishPublication(journal, db)
+    throw error
+  }
+  try {
+    finishPublication(journal, db)
+  } catch {
+    console.error('Invoice deleted. Private backup cleanup will be retried.')
+  }
 
   return { deleted: true, invoiceKey: invoice.invoice_key }
 }

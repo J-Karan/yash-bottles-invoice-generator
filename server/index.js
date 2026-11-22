@@ -8,8 +8,8 @@ const entryFile = fileURLToPath(import.meta.url)
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === entryFile
 
 if (isDirectRun) {
-  app.listen(port, host, async () => {
-    await dbReady
+  await dbReady
+  app.listen(port, host, () => {
     console.log(`Invoice server running on http://localhost:${port}`)
     if (host === '0.0.0.0') {
       console.log(`LAN access enabled on port ${port}`)

@@ -26,13 +26,34 @@ export function preparePublication(targets, temporary, oldTargets) {
   const obsolete = oldTargets ? ['excel', 'pdf'].map((kind) => oldTargets[kind].absolutePath)
     .filter((file) => !entries.some((entry) => entry.target === file)) : []
   const journal = { id, directory, entries, obsolete }
-  fs.writeFileSync(path.join(directory, 'manifest.pending'), JSON.stringify(journal), { flush: true })
-  fs.renameSync(path.join(directory, 'manifest.pending'), path.join(directory, 'manifest.json'))
+  writeManifest(journal)
+  return journal
+}
+
+function writeManifest(journal) {
+  const file = path.join(journal.directory, 'manifest')
+  fs.writeFileSync(file + '.pending', JSON.stringify(journal), { flush: true })
+  fs.renameSync(file + '.pending', file + '.json')
+}
+
+export function prepareDeletion(files) {
+  const id = randomUUID()
+  const directory = path.join(journalDir, id)
+  const entries = files.filter(file => fs.existsSync(file)).map((target, index) => {
+    if (!fs.statSync(target).isFile()) throw new Error('Invoice output path is not a file.')
+    return { target, backup: path.join(directory, String(index)) }
+  })
+  fs.mkdirSync(directory, { recursive: true })
+  const journal = { id, directory, entries, operation: 'delete' }
+  writeManifest(journal)
   return journal
 }
 
 export function publishFiles(journal, db) {
-  for (const entry of journal.entries) fs.renameSync(entry.temporary, entry.target)
+  for (const entry of journal.entries) {
+    if (journal.operation === 'delete') fs.renameSync(entry.target, entry.backup)
+    else fs.renameSync(entry.temporary, entry.target)
+  }
   db.prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
     .run(`publication:${journal.id}`, 'committed')
 }
@@ -40,7 +61,13 @@ export function publishFiles(journal, db) {
 export function finishPublication(journal, db) {
   const key = `publication:${journal.id}`
   const committed = db.prepare('SELECT 1 FROM app_settings WHERE setting_key = ?').get(key)
-  if (committed) {
+  if (journal.operation === 'delete') {
+    if (!committed) {
+      for (const entry of journal.entries) {
+        if (fs.existsSync(entry.backup)) fs.renameSync(entry.backup, entry.target)
+      }
+    }
+  } else if (committed) {
     for (const file of journal.obsolete) remove(file)
   } else {
     for (const entry of journal.entries) {
@@ -48,7 +75,7 @@ export function finishPublication(journal, db) {
       else remove(entry.target)
     }
   }
-  for (const entry of journal.entries) remove(entry.temporary)
+  for (const entry of journal.entries) if (entry.temporary) remove(entry.temporary)
   // Delete the manifest before its backups; recovery is repeatable until this point.
   remove(path.join(journal.directory, 'manifest.json'))
   for (const entry of journal.entries) remove(entry.backup)
@@ -67,17 +94,20 @@ export function recoverPublications(db) {
     if (fs.existsSync(manifest)) {
       finishPublication(JSON.parse(fs.readFileSync(manifest, 'utf8')), db)
     } else if (fs.existsSync(pendingManifest)) {
-      try {
-        finishPublication(JSON.parse(fs.readFileSync(pendingManifest, 'utf8')), db)
-      } catch {
-        fs.rmSync(dir, { recursive: true, force: true })
-      }
+      // No file moves may begin before the final manifest exists.
+      fs.rmSync(dir, { recursive: true, force: true })
     } else {
       try {
         fs.rmSync(dir, { recursive: true, force: true })
       } catch {
         // ignore cleanup error
       }
+    }
+  }
+  // A crash after removing a completed journal can leave just its commit marker.
+  for (const { setting_key: key } of db.prepare("SELECT setting_key FROM app_settings WHERE setting_key LIKE 'publication:%'").all()) {
+    if (!fs.existsSync(path.join(journalDir, key.slice('publication:'.length)))) {
+      db.prepare('DELETE FROM app_settings WHERE setting_key = ?').run(key)
     }
   }
 }

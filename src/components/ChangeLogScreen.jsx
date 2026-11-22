@@ -1,5 +1,23 @@
 const changeLogEntries = [
   {
+    version: '0.3.18',
+    title: 'Historical invoice edits and Excel totals',
+    changes: [
+      'Editing a vehicle or date preserves the issued prices, quantities, buyer details and totals. Changing the bag count on an existing line uses its saved price and pack size.',
+      'Excel keeps fully taxable lines and rounds taxes consistently. Affected archived workbooks preserve their issued amounts when recalculated.',
+      'Latest-invoice deletion now recovers its files after an interruption. The service reports ready after the invoice database opens and migrations finish.',
+      'Invoice history keeps the selected page when a background refresh finishes.',
+    ],
+  },
+  {
+    version: '0.3.17',
+    title: 'Login and export safeguards',
+    changes: [
+      'Updated dependencies and strengthened session handling for workspace and admin sign-ins.',
+      'Improved validation of invoice requests and manual E-way distances.',
+    ],
+  },
+  {
     version: '0.3.16',
     title: 'Excel Generation Formula & Value Cache Fix',
     changes: [

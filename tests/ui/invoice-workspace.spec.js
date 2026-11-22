@@ -112,6 +112,9 @@ async function mockAuthenticatedApis(page) {
     localStorage.setItem('invoiceAppToken', 'ui-test-token')
   })
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true } }))
+  await page.route('**/api/invoices/001-2026-27', route => route.fulfill({ json: { invoice: {
+    ...invoice, shipToOptionId: 'bill_to', lineItems: [{ itemCode: 'I001', bags: '1' }],
+  } } }))
   await page.route('**/api/masters', (route) => route.fulfill({ json: { buyers, items } }))
   await page.route('**/api/invoices/history?*', (route) =>
     route.fulfill({
@@ -288,6 +291,7 @@ test('login screen renders and invalid login reports an error', async ({ page },
   await page.getByRole('button', { name: `Version ${appVersion}` }).click()
   await expect(page.getByRole('heading', { name: 'Update history' })).toBeVisible()
   await expect(page.getByText(`Version ${appVersion}`, { exact: true })).toBeVisible()
+  await expect(page.getByText('Version 0.3.17', { exact: true })).toBeVisible()
   await expect(page.getByText('Version 0.3.4', { exact: true })).toBeVisible()
   await expect(page.getByText('Version 0.3.3', { exact: true })).toBeVisible()
   await expect(page.getByText('Version 0.3.1', { exact: true })).toBeVisible()

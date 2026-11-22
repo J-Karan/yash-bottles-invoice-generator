@@ -1,7 +1,7 @@
 {
   "name": "invoice-web-app",
   "private": true,
-  "version": "0.3.17",
+  "version": "0.3.18",
   "type": "module",
   "scripts": {
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
@@ -13,12 +13,13 @@
     "test:ui": "node scripts/run-ui-tests.mjs"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "csv-parse": "^7.0.3",
     "exceljs": "^4.4.0",
+    "jszip": "^3.10.1",
     "express": "^4.21.2",
     "pdf-lib": "^1.17.1",
     "react": "^18.3.1",

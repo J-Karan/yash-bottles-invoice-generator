@@ -85,6 +85,7 @@ function App() {
   const [historyPage, setHistoryPage] = useState({ offset: 0, limit: 50, total: 0 })
   const historyRequest = useRef(0)
   const historyTimer = useRef(null)
+  const lastHistorySearch = useRef('')
   const sessionEpoch = useRef(0)
   const submitLock = useRef(false)
   const [buyerBaseline, setBuyerBaseline] = useState(emptyBuyerForm)
@@ -150,6 +151,10 @@ function App() {
 
   useEffect(() => {
     if (!appToken || activeView !== 'history') return undefined
+    if (historySearch === lastHistorySearch.current) {
+      refreshHistory({ offset: historyPage.offset, search: historySearch })
+      return undefined
+    }
     historyTimer.current = window.setTimeout(() => refreshHistory({ offset: 0, search: historySearch }), 250)
     return () => window.clearTimeout(historyTimer.current)
   }, [historySearch, activeView, appToken])
@@ -178,20 +183,22 @@ function App() {
     setPaymentStatus('')
   }, [activeView])
 
-  const selectedBuyer = useMemo(
-    () => result?.displaySnapshot?.buyer || buyers.find((buyer) => buyer.Buyer_Code === form.buyerCode),
-    [buyers, form.buyerCode, result],
-  )
-  const shipToOptions = useMemo(() => buildShipToOptions(selectedBuyer), [selectedBuyer])
-  const selectedShipToOption = useMemo(
-    () => result?.displaySnapshot?.shipTo || shipToOptions.find((option) => option.id === form.shipToOptionId) || shipToOptions[0] || null,
-    [form.shipToOptionId, shipToOptions, result],
-  )
-
+  const masterBuyer = buyers.find(buyer => buyer.Buyer_Code === form.buyerCode)
+  const savedBuyer = editingInvoice?.buyerCode === form.buyerCode ? editingInvoice.buyerSnapshot : null
+  const selectedBuyer = result?.displaySnapshot?.buyer || savedBuyer || masterBuyer
+  const shipToOptions = useMemo(() => {
+    const options = buildShipToOptions(masterBuyer)
+    if (!savedBuyer) return options
+    const id = editingInvoice.shipToOptionId
+    const savedOption = { id, label: options.find(option => option.id === id)?.label || 'Saved shipping address',
+      shipToName: savedBuyer.Ship_To_Name, shipToAddress: savedBuyer.Ship_To_Address }
+    return [...options.filter(option => option.id !== id), savedOption]
+  }, [masterBuyer, savedBuyer, editingInvoice])
+  const selectedShipToOption = result?.displaySnapshot?.shipTo || shipToOptions.find(option => option.id === form.shipToOptionId)
   const { computedLines, computedTotals } = useMemo(
     () => result?.displaySnapshot ? { computedLines: result.displaySnapshot.lines, computedTotals: result.displaySnapshot.totals }
-      : calculateInvoiceDetails(form.lineItems, items),
-    [form.lineItems, items, result],
+      : calculateInvoiceDetails(form.lineItems, items, editingInvoice),
+    [form.lineItems, items, editingInvoice, result],
   )
 
   const deletableInvoiceKeys = useMemo(
@@ -445,7 +452,7 @@ function App() {
 
       setBuyers(data.buyers)
       setItems(data.items)
-      setForm((current) => syncInvoiceForm(current, data.buyers, data.items))
+      setForm((current) => current.lineItems.some(line => Number.isInteger(line.savedLineIndex)) ? current : syncInvoiceForm(current, data.buyers, data.items))
       setError('')
       setMastersError('')
     } catch (loadError) {
@@ -457,6 +464,8 @@ function App() {
   }
 
   async function refreshHistory({ offset = 0, search = historySearch } = {}) {
+    window.clearTimeout(historyTimer.current)
+    lastHistorySearch.current = search
     const request = ++historyRequest.current
     setHistoryLoading(true)
     setHistoryError('')
@@ -555,6 +564,7 @@ function App() {
         body: JSON.stringify({
           ...form,
           editInvoiceKey: editingInvoice?.invoiceKey || '',
+          editRevision: editingInvoice?.editRevision,
         }),
       })
       const data = await readResponseJson(response)
@@ -562,8 +572,15 @@ function App() {
         throw new Error(data.error || 'Failed to generate invoice.')
       }
       setEditingInvoice({ invoiceKey: data.invoice.invoiceKey, invoiceNumber: data.invoice.invoiceNumber })
+      const issued = data.invoice
       setResult({ ...data, updated: isEditingInvoice, displaySnapshot: {
-        lines: computedLines, totals: computedTotals, buyer: selectedBuyer, shipTo: selectedShipToOption,
+        lines: issued.lines?.map((line, index) => ({
+          ...form.lineItems[index], ...line, selectedItem: line.item,
+        })) || computedLines,
+        totals: issued.total !== undefined ? issued : computedTotals,
+        buyer: issued.buyer || selectedBuyer,
+        shipTo: issued.buyer ? { id: issued.shipToOptionId, shipToName: issued.buyer.Ship_To_Name,
+          shipToAddress: issued.buyer.Ship_To_Address } : selectedShipToOption,
       } })
       setSuccessToast({
         message: `Invoice ${data.invoice.invoiceNumber} ${isEditingInvoice ? 'updated' : 'generated'}`,
@@ -612,28 +629,20 @@ function App() {
       }
 
       const draft = data.invoice
-      setEditingInvoice({
-        invoiceKey: draft.invoiceKey,
-        invoiceNumber: draft.invoiceNumber,
-      })
+      setEditingInvoice(draft)
       setResult(null)
       setError('')
-      setForm(
-        syncInvoiceForm(
-          {
-            buyerCode: draft.buyerCode,
-            shipToOptionId: draft.shipToOptionId,
-            vehicleNumber: draft.vehicleNumber,
-            invoiceDate: draft.invoiceDate,
-            lineItems: draft.lineItems.map((line) => createLineItem(line.itemCode, String(line.bags || '1'))),
-          },
-          buyers,
-          items,
-        ),
-      )
+      setForm({
+        buyerCode: draft.buyerCode, shipToOptionId: draft.shipToOptionId,
+        vehicleNumber: draft.vehicleNumber, invoiceDate: draft.invoiceDate,
+        lineItems: draft.lineItems.map((line, savedLineIndex) => ({
+          ...createLineItem(line.itemCode, String(line.bags)), savedLineIndex,
+        })),
+      })
       setActiveView('invoice')
     } catch (loadError) {
       setHistoryError(loadError.message)
+      setError(loadError.message)
     } finally {
       setHistoryActionBusyKey('')
     }
@@ -710,6 +719,7 @@ function App() {
         line.id === id
           ? {
               ...line,
+              ...(field === 'itemCode' ? { savedLineIndex: null } : {}),
               [field]: value,
             }
           : line,
@@ -1113,7 +1123,7 @@ function App() {
                   {result ? 'Saved invoice' : 'Unsaved changes to invoice'} <strong>{editingInvoice.invoiceNumber}</strong>.
                 </p>
                 <div className="download-actions">
-                  {result ? <button className="secondary-button" type="button" onClick={() => { setResult(null); setError('') }}>
+                  {result ? <button className="secondary-button" type="button" disabled={Boolean(historyActionBusyKey)} onClick={() => loadInvoiceForEdit(result.invoice)}>
                     Edit saved invoice
                   </button> : null}
                   <button className="secondary-button" type="button" disabled={submitting} onClick={resetInvoiceWorkspace}>
@@ -1221,17 +1231,19 @@ function App() {
                           >
                             {items.map((item) => (
                               <option key={item.Item_Code} value={item.Item_Code}>
-                                {item.Description}
+                                {item.Item_Code === line.itemCode ? line.selectedItem?.Description || item.Description : item.Description}
                               </option>
                             ))}
                           </select>
                         </label>
 
                         <label>
-                          <span>Number of bags</span>
+                          <span>{line.unknownPack ? 'Bags unrecorded - saved quantity retained' : 'Number of bags'}</span>
                           <input
                             type="number"
-                            min="1"
+                            min={line.unknownPack ? 0 : 1}
+                            disabled={line.unknownPack}
+                            step="any"
                             max="100000"
                             value={line.bags}
                             onChange={(event) => updateLineItem(line.id, 'bags', event.target.value)}

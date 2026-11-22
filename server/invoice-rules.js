@@ -41,19 +41,19 @@ function deriveFinancialYearSuffix(invoiceDate) {
   return `${startYear}-${String(startYear + 1).slice(-2)}`
 }
 
-function buildInvoiceLines(lineItemsInput, items) {
+function buildInvoiceLines(lineItemsInput, items, offset = 0) {
   return lineItemsInput.map((line, index) => {
     const item = items.find((entry) => entry.Item_Code === line.itemCode)
     if (!item) {
-      throw new Error(`Selected item was not found for line ${index + 1}.`)
+      throw new Error(`Selected item was not found for line ${offset + index + 1}.`)
     }
 
     const bags = Number(line.bags)
     if (!Number.isFinite(bags) || bags <= 0) {
-      throw new Error(`Bags must be greater than zero for line ${index + 1}.`)
+      throw new Error(`Bags must be greater than zero for line ${offset + index + 1}.`)
     }
     if (bags > maxBagsPerLine) {
-      throw new Error(`Bags cannot exceed ${maxBagsPerLine} for line ${index + 1}.`)
+      throw new Error(`Bags cannot exceed ${maxBagsPerLine} for line ${offset + index + 1}.`)
     }
 
     const bottlesPerBag = Number(item.Bottles_Per_Bag)
@@ -61,7 +61,7 @@ function buildInvoiceLines(lineItemsInput, items) {
     const grossRate = Number(item.Gross_Rate)
     const nonTaxableRate = Number(item.Non_Taxable_Rate)
     if (Number.isFinite(grossRate) && Number.isFinite(nonTaxableRate) && nonTaxableRate > grossRate) {
-      throw new Error(`Non-taxable rate cannot be greater than gross rate for line ${index + 1}.`)
+      throw new Error(`Non-taxable rate cannot be greater than gross rate for line ${offset + index + 1}.`)
     }
 
     const taxableRate = roundCurrency(grossRate - nonTaxableRate)

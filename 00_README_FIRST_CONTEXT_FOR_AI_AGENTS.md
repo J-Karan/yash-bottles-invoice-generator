@@ -1,8 +1,15 @@
 # EWB Invoice System - AI Agent Handoff
 
-Last updated: 2026-11-18 IST.
+Last updated: 2026-11-22 IST.
 
-## Release 0.3.17 — Current Implementation
+## Release 0.3.18 - Current Implementation
+
+- Historical edits use stored line, party and amount snapshots. New or replaced lines use current master data.
+- Startup repairs affected archived Excel rate formulas and completes artifact recovery before the server listens.
+- Latest-invoice deletion stages files in the private publication journal and restores them if the transaction rolls back.
+- Deployment runs local unit, build and browser checks and verifies the Git revision before restarting Nyx.
+
+## Release 0.3.17 - Earlier Implementation
 
 This section supersedes older implementation and version notes below.
 

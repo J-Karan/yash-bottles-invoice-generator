@@ -28,16 +28,8 @@ async function generateExcelInvoice(invoice, outputPath) {
   const lastTemplateRow = 20
 
   for (let row = firstRow; row <= lastTemplateRow; row += 1) {
-    sheet.getCell(`A${row}`).value = null
-    sheet.getCell(`B${row}`).value = null
-    sheet.getCell(`C${row}`).value = null
-    sheet.getCell(`D${row}`).value = null
-    sheet.getCell(`E${row}`).value = null
-    sheet.getCell(`F${row}`).value = { formula: `IF(D${row}*E${row}=0,"",D${row}*E${row})`, result: '' }
-    sheet.getCell(`G${row}`).value = null
-    sheet.getCell(`H${row}`).value = { formula: `IF(D${row}*G${row}=0,"",D${row}*G${row})`, result: '' }
-    sheet.getCell(`I${row}`).value = { formula: `IF(OR(NOT(ISNUMBER(E${row})),NOT(ISNUMBER(G${row})),G${row}=0),"",E${row}-G${row})`, result: '' }
-    sheet.getCell(`J${row}`).value = { formula: `IF(OR(NOT(ISNUMBER(D${row})),NOT(ISNUMBER(I${row}))),"",D${row}*I${row})`, result: '' }
+    for (const column of ['A', 'B', 'C', 'D', 'E', 'G']) sheet.getCell(`${column}${row}`).value = null
+    writeLineFormulas(sheet, row)
   }
 
   const lines = invoice.lines || []
@@ -56,11 +48,8 @@ async function generateExcelInvoice(invoice, outputPath) {
     sheet.getCell(`C${row}`).value = safeExcelText(line.item?.HSN_Code || '')
     sheet.getCell(`D${row}`).value = quantity
     sheet.getCell(`E${row}`).value = grossRate
-    sheet.getCell(`F${row}`).value = { formula: `IF(D${row}*E${row}=0,"",D${row}*E${row})`, result: amount }
     sheet.getCell(`G${row}`).value = nonTaxableRate
-    sheet.getCell(`H${row}`).value = { formula: `IF(D${row}*G${row}=0,"",D${row}*G${row})`, result: nonTaxableValue }
-    sheet.getCell(`I${row}`).value = { formula: `IF(OR(NOT(ISNUMBER(E${row})),NOT(ISNUMBER(G${row})),G${row}=0),"",E${row}-G${row})`, result: taxableRate }
-    sheet.getCell(`J${row}`).value = { formula: `IF(OR(NOT(ISNUMBER(D${row})),NOT(ISNUMBER(I${row}))),"",D${row}*I${row})`, result: taxableValue }
+    writeLineFormulas(sheet, row, { amount, nonTaxableValue, taxableRate, taxableValue })
   })
 
   const computedTotals = calculateInvoiceTotals(lines)
@@ -75,16 +64,9 @@ async function generateExcelInvoice(invoice, outputPath) {
     total: Number(invoice.totals?.total ?? invoice.total ?? computedTotals.total),
   }
 
-  sheet.getCell('D21').value = { formula: 'SUM(D13:D20)', result: totals.quantity }
-  sheet.getCell('H21').value = { formula: 'SUM(H13:H20)', result: totals.nonTaxableValue }
-  sheet.getCell('J21').value = { formula: 'SUM(J13:J20)', result: totals.taxableValue }
-
-  sheet.getCell('J23').value = { formula: 'J21', result: totals.taxableValue }
-  sheet.getCell('J24').value = { formula: 'J23*0.09', result: totals.cgst }
-  sheet.getCell('J25').value = { formula: 'J23*0.09', result: totals.sgst }
-  sheet.getCell('J26').value = { formula: 'SUM(J23:J25)', result: totals.taxableAfterGst }
-  sheet.getCell('J27').value = { formula: 'H21', result: totals.nonTaxableValue }
-  sheet.getCell('J28').value = { formula: 'J26+J27', result: totals.total }
+  for (const [address, formula, result, calculated] of excelSummaryCells(totals, computedTotals)) {
+    sheet.getCell(address).value = Math.abs(result - calculated) < 1e-8 ? { formula, result } : result
+  }
 
   sheet.pageSetup = {
     paperSize: 9,
@@ -115,6 +97,45 @@ async function generateExcelInvoice(invoice, outputPath) {
   workbook.calcProperties.forceFullCalc = true
 
   await workbook.xlsx.writeFile(outputPath)
+}
+
+export function excelSummaryCells(totals, computedTotals) {
+  return [
+    ['D21', 'SUM(D13:D20)', totals.quantity, computedTotals.quantity],
+    ['H21', 'ROUND(SUM(H13:H20),2)', totals.nonTaxableValue, computedTotals.nonTaxableValue],
+    ['J21', 'ROUND(SUM(J13:J20),2)', totals.taxableValue, computedTotals.taxableValue],
+    ['J23', 'J21', totals.taxableValue, totals.taxableValue],
+    ['J24', 'ROUND(J23*0.09,2)', totals.cgst, roundCurrency(totals.taxableValue * 0.09)],
+    ['J25', 'ROUND(J23*0.09,2)', totals.sgst, roundCurrency(totals.taxableValue * 0.09)],
+    ['J26', 'ROUND(SUM(J23:J25),2)', totals.taxableAfterGst, roundCurrency(totals.taxableValue + totals.cgst + totals.sgst)],
+    ['J27', 'H21', totals.nonTaxableValue, totals.nonTaxableValue],
+    ['J28', 'ROUND(J26+J27,2)', totals.total, roundCurrency(totals.taxableAfterGst + totals.nonTaxableValue)],
+  ]
+}
+
+function writeLineFormulas(sheet, row, values = {}) {
+  const quantity = Number(sheet.getCell(`D${row}`).value)
+  const gross = Number(sheet.getCell(`E${row}`).value)
+  const nonTaxable = Number(sheet.getCell(`G${row}`).value)
+  for (const [column, formula, result, calculated] of excelLineCells(row, quantity, gross, nonTaxable, values)) {
+    // Imported invoices can contain explicitly recorded amounts or rates.
+    sheet.getCell(`${column}${row}`).value = result !== undefined && Math.abs(result - roundCurrency(calculated)) >= 1e-8
+      ? result : { formula, result: result ?? '' }
+  }
+}
+
+export function excelLineCells(row, quantity, gross, nonTaxable, values) {
+  const d = `D${row}`, e = `E${row}`, g = `G${row}`, i = `I${row}`
+  return [
+    ['F', `IF(COUNT(${d},${e})=2,ROUND(${d}*${e},2),"")`, values.amount, quantity * gross],
+    ['H', `IF(COUNT(${d},${g})=2,ROUND(${d}*${g},2),"")`, values.nonTaxableValue, quantity * nonTaxable],
+    ['I', taxableRateFormula(row), values.taxableRate, gross - nonTaxable],
+    ['J', `IF(COUNT(${d},${i})=2,ROUND(${d}*${i},2),"")`, values.taxableValue, quantity * values.taxableRate],
+  ]
+}
+
+function taxableRateFormula(row) {
+  return `IF(ISNUMBER(E${row}),ROUND(E${row}-G${row},2),"")`
 }
 
 function applyCurrencyFormatting(sheet, cells) {

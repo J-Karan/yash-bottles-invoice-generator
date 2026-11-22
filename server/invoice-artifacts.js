@@ -24,14 +24,18 @@ async function fileExists(filePath) {
   }
 }
 
-async function deleteInvoiceArtifacts(invoiceDate, invoiceKey) {
+export function invoiceArtifactPaths(invoiceDate, invoiceKey) {
   const targets = buildInvoiceFileTargets(invoiceDate, invoiceKey)
-  await Promise.all([
-    deleteGeneratedFile(targets.excel.directoryPath, targets.excel.filename),
-    deleteGeneratedFile(targets.pdf.directoryPath, targets.pdf.filename),
-    deleteGeneratedFile(generatedExcelDir, `${invoiceKey}.xlsx`),
-    deleteGeneratedFile(generatedPdfDir, `${invoiceKey}.pdf`),
-  ])
+  return [
+    targets.excel.absolutePath, targets.pdf.absolutePath,
+    path.join(generatedExcelDir, targets.excel.filename), path.join(generatedPdfDir, targets.pdf.filename),
+  ]
+}
+
+async function deleteInvoiceArtifacts(invoiceDate, invoiceKey) {
+  await Promise.all(invoiceArtifactPaths(invoiceDate, invoiceKey).map(async file => {
+    await deleteGeneratedFile(path.dirname(file), path.basename(file))
+  }))
 }
 
 async function deleteInvoiceArtifactsLegacyNumericMonth(invoiceDate, invoiceKey) {

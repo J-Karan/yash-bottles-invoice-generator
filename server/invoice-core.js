@@ -29,6 +29,7 @@ import {
   defaultEwayBuyerDistances,
   defaultEwayInvoiceDistances,
 } from './seed-data.js'
+import { repairArchivedExcel } from './repair-excel.js'
 import { generateExcelInvoice } from './excel-generator.js'
 import {
   buildInvoiceFileTargets,
@@ -45,7 +46,6 @@ import { preparePublication, publishFiles, finishPublication, recoverPublication
 import {
   initRepository,
   resolveShipToSelection,
-  resolveShipToOptionIdFromSnapshot,
   readBuyers,
   readItems,
   readInvoiceHistory,
@@ -64,6 +64,10 @@ import {
 let db
 const dbReady = initializeDatabase()
 const baselinePaidAt = '2026-03-28T00:00:00+05:30'
+
+export function checkDatabaseHealth() {
+  db.prepare('SELECT invoice_number FROM invoices LIMIT 1').get()
+}
 
 async function readCsv(filePath) {
   const content = await fs.readFile(filePath, 'utf8')
@@ -208,6 +212,8 @@ async function initializeDatabase() {
   await normalizeGeneratedFileLayout()
   await normalizeGeneratedFileLayoutFullMonth()
   await normalizeGeneratedFileLayoutNumberedMonth()
+  const repaired = await repairArchivedExcel(db)
+  if (repaired) console.log(`Repaired invoice formulas in ${repaired} archived workbook(s).`)
 }
 
 function migrateBuyerSnapshots() {
@@ -845,7 +851,6 @@ async function buildInvoicePayload(input) {
   if (!buyer) {
     throw new Error('Selected buyer was not found.')
   }
-  const shipToSelection = resolveShipToSelection(buyer, input.shipToOptionId)
 
   const lineItemsInput = Array.isArray(input.lineItems) ? input.lineItems : []
   if (!lineItemsInput.length) {
@@ -857,31 +862,50 @@ async function buildInvoicePayload(input) {
 
   const vehicleNumber = normalizeVehicleNumber(input.vehicleNumber)
   const invoiceDate = normalizeInvoiceDate(input.invoiceDate || getBusinessDateString())
-  const lines = buildInvoiceLines(lineItemsInput, items)
-  const totals = calculateInvoiceTotals(lines)
-
-  let invoiceNumber
-  let invoiceKey
-
-  if (input.editInvoiceKey) {
-    const editInvoiceKey = normalizeInvoiceKey(input.editInvoiceKey)
-    const existingInvoice = db.prepare(`
-      SELECT invoice_number, invoice_key
-      FROM invoices
-      WHERE invoice_key = ?
-    `).get(editInvoiceKey)
-
-    if (!existingInvoice) {
-      throw new Error('Invoice to update was not found.')
-    }
-
-    invoiceNumber = existingInvoice.invoice_number
-    invoiceKey = existingInvoice.invoice_key
-    assertEditedInvoiceDateMatchesInvoiceNumber(invoiceNumber, invoiceDate)
-  } else {
-    invoiceNumber = await previewNextInvoiceNumber(invoiceDate)
-    invoiceKey = invoiceNumber.replace('/', '-')
+  const draft = input.editInvoiceKey ? await readInvoiceDraft(normalizeInvoiceKey(input.editInvoiceKey)) : null
+  if (draft && input.editRevision && draft.editRevision !== input.editRevision) {
+    const error = new Error('This invoice changed. Reopen it from history before saving.')
+    error.statusCode = 409
+    throw error
   }
+  const invoiceNumber = draft?.invoiceNumber || await previewNextInvoiceNumber(invoiceDate)
+  const invoiceKey = invoiceNumber.replace('/', '-')
+  if (draft) assertEditedInvoiceDateMatchesInvoiceNumber(invoiceNumber, invoiceDate)
+
+  const sameBuyer = draft?.buyerCode === input.buyerCode
+  const keepDestination = sameBuyer && (!input.shipToOptionId || input.shipToOptionId === draft.shipToOptionId)
+  const shipToSelection = keepDestination ? {
+    id: draft.shipToOptionId,
+    shipToName: draft.buyerSnapshot.Ship_To_Name,
+    shipToAddress: draft.buyerSnapshot.Ship_To_Address,
+  } : resolveShipToSelection(buyer, input.shipToOptionId)
+
+  const used = new Set()
+  let unchanged = draft && draft.savedLines.length === lineItemsInput.length
+  const lines = lineItemsInput.map((line, index) => {
+    // Older clients supplied only item code and bags. New clients identify original
+    // rows explicitly so removing or adding a duplicate item preserves its own price.
+    const sourceIndex = line.savedLineIndex === undefined ? index : line.savedLineIndex
+    const saved = Number.isInteger(sourceIndex) ? draft?.savedLines[sourceIndex] : null
+    if (saved && line.itemCode === saved.itemCode) {
+      if (used.has(sourceIndex)) throw new Error('A saved invoice line was selected twice.')
+      used.add(sourceIndex)
+      if (String(line.bags ?? '').trim() !== '' && Number(line.bags) === saved.bags) {
+        return {
+          item: { ...saved.selectedItem, Description: saved.storedDescription },
+          bags: saved.storedBags, bottlesPerBag: saved.storedPackSize, quantity: saved.quantity,
+          grossRate: saved.grossRate, amount: saved.amount, nonTaxableRate: saved.nonTaxableRate,
+          nonTaxableValue: saved.nonTaxableValue, taxableRate: saved.taxableRate, taxableValue: saved.taxableValue,
+        }
+      }
+      if (!saved.bottlesPerBag) throw new Error('Historical pack size is unknown. Replace the line to use the current item.')
+      unchanged = false
+      return buildInvoiceLines([line], [saved.selectedItem], index)[0]
+    }
+    unchanged = false
+    return buildInvoiceLines([line], items, index)[0]
+  })
+  const totals = unchanged ? draft.savedTotals : calculateInvoiceTotals(lines)
 
   return {
     invoiceNumber,
@@ -892,6 +916,7 @@ async function buildInvoicePayload(input) {
     ...totals,
     buyer: {
       ...buyer,
+      ...(sameBuyer ? draft.buyerSnapshot : {}),
       Ship_To_Name: shipToSelection.shipToName,
       Ship_To_Address: shipToSelection.shipToAddress,
     },

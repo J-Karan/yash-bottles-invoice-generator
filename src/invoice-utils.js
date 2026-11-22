@@ -43,6 +43,7 @@ function generateClientId() {
 function createLineItem(itemCode = '', bags = '1') {
   return {
     id: generateClientId(),
+    savedLineIndex: null,
     itemCode,
     bags,
   }
@@ -243,9 +244,16 @@ function roundCurrency(value) {
   return Math.round((value + Number.EPSILON) * 100) / 100
 }
 
-function calculateInvoiceDetails(lineItems, items) {
+function calculateInvoiceDetails(lineItems, items, draft) {
+  let unchanged = draft?.savedLines?.length === lineItems?.length
   const computedLines = (lineItems || []).map((line) => {
-    const selectedItem = items.find((item) => item.Item_Code === line.itemCode)
+    const original = draft?.savedLines?.[line.savedLineIndex]
+    const saved = original?.itemCode === line.itemCode ? original : null
+    if (saved && Number(line.bags) === saved.bags && line.bags !== '') {
+      return { ...saved, ...line, unknownPack: !saved.bottlesPerBag }
+    }
+    unchanged = false
+    const selectedItem = saved?.selectedItem || items.find((item) => item.Item_Code === line.itemCode)
     const bags = Number(line.bags || 0)
     const bottlesPerBag = Number(selectedItem?.Bottles_Per_Bag || 0)
     const quantity = bags * bottlesPerBag
@@ -280,7 +288,7 @@ function calculateInvoiceDetails(lineItems, items) {
 
   return {
     computedLines,
-    computedTotals: {
+    computedTotals: unchanged && draft?.savedTotals ? draft.savedTotals : {
       quantity,
       taxableValue,
       nonTaxableValue,

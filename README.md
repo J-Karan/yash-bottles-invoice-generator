@@ -26,7 +26,7 @@ Server code is now split into focused modules:
 
 ## Local Run
 
-Use Node.js 22.5.0 or newer. The backend uses the built-in `node:sqlite` module.
+Use Node.js 22.13.0 or newer. The backend uses the built-in `node:sqlite` module.
 
 Install dependencies:
 
@@ -156,6 +156,9 @@ The app uses `package.json` as the software update version source. The login scr
 current version number, and clicking it opens the in-app change log before login.
 
 Current release:
+
+- `0.3.18` preserves historical invoice snapshots during editing, corrects fully taxable Excel lines, recovers interrupted deletions, and checks database readiness before serving traffic.
+- `0.3.17` strengthened login, request validation, and dependency security.
 
 - `0.3.14` - allows deleting only the latest invoice across the newest
   financial year and removes the empty space below the invoice form.

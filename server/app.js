@@ -17,6 +17,7 @@ import { createRateLimiter } from './rate-limit.js'
 import { safeEqual } from './secret-utils.js'
 import {
   buildInvoiceFileTargets,
+  checkDatabaseHealth,
   createBuyer,
   createItem,
   dbReady,
@@ -108,8 +109,15 @@ function securityHeaders(req, res, next) {
   next()
 }
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, storage: 'sqlite' })
+app.get('/api/health', async (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    await dbReady
+    checkDatabaseHealth()
+    res.json({ ok: true, storage: 'sqlite' })
+  } catch {
+    res.status(503).json({ ok: false, storage: 'sqlite' })
+  }
 })
 
 app.post('/api/auth/login', appLoginLimiter, async (req, res) => {
