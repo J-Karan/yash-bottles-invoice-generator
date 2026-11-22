@@ -273,13 +273,7 @@ test('history pages and searches the archive through the server', async ({ page 
 })
 
 async function expectAnyVisibleText(page, text) {
-  const matches = page.getByText(text)
-  const count = await matches.count()
-  let visible = false
-  for (let index = 0; index < count; index += 1) {
-    visible ||= await matches.nth(index).isVisible()
-  }
-  expect(visible).toBe(true)
+  await expect(page.getByText(text).filter({ visible: true }).first()).toBeVisible()
 }
 
 test('login screen renders and invalid login reports an error', async ({ page }, testInfo) => {
