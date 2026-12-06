@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { getBusinessDateString, parseDateOnly } from './date-utils.js'
 import { dbPath } from './config.js'
 import { normalizeInvoiceKey } from './input-validation.js'
 
@@ -55,6 +56,42 @@ const stateCodeByGstinPrefix = {
   97: { stateName: 'OTHER TERRITORY', stateCode: 97 },
 }
 
+const minimumHsnDigits = Number(process.env.EWAY_MIN_HSN_DIGITS || 4)
+if (![4, 6].includes(minimumHsnDigits)) throw new Error('EWAY_MIN_HSN_DIGITS must be 4 or 6')
+const validBulkHsn = minimumHsnDigits === 6 ? /^(?:\d{6}|\d{8})$/ : /^(?:\d{4}|\d{6}|\d{8})$/
+
+const invoiceQuery = `
+  SELECT
+    i.invoice_number,
+    i.invoice_key,
+    i.invoice_date,
+    i.vehicle_number,
+    i.quantity,
+    i.non_taxable_value,
+    i.taxable_value,
+    i.cgst,
+    i.sgst,
+    i.total,
+    i.buyer_code,
+    i.buyer_name_snapshot,
+    i.buyer_gstin_snapshot,
+    i.ship_to_name_snapshot,
+    i.ship_to_address_snapshot,
+    i.buyer_address_line1_snapshot AS address_line1,
+    i.buyer_address_line2_snapshot AS address_line2,
+    i.buyer_address_line3_snapshot AS address_line3,
+    i.buyer_city_state_pin_snapshot AS city_state_pin,
+    b.ship_to_name,
+    b.ship_to_address
+  FROM invoices i
+  LEFT JOIN buyers b ON b.buyer_code = i.buyer_code
+`
+
+const lineQuery = `
+  SELECT invoice_number, line_index, item_description_snapshot, hsn_code_snapshot, quantity, taxable_value
+  FROM invoice_lines
+`
+
 let sharedDb = null
 
 function initEwayRepository(database) {
@@ -72,34 +109,17 @@ function openDb() {
 function readEwayReadiness() {
   const db = openDb()
   try {
-    const rows = db.prepare(`
-      SELECT
-        i.invoice_number,
-        i.invoice_key,
-        i.invoice_date,
-        i.vehicle_number,
-        i.total,
-        i.buyer_code,
-        i.buyer_name_snapshot,
-        i.buyer_gstin_snapshot,
-        i.ship_to_name_snapshot,
-        i.ship_to_address_snapshot,
-        i.buyer_address_line1_snapshot AS address_line1,
-        i.buyer_address_line2_snapshot AS address_line2,
-        i.buyer_address_line3_snapshot AS address_line3,
-        i.buyer_city_state_pin_snapshot AS city_state_pin,
-        b.ship_to_name,
-        b.ship_to_address,
-        COUNT(l.id) AS line_count
-      FROM invoices i
-      LEFT JOIN buyers b ON b.buyer_code = i.buyer_code
-      LEFT JOIN invoice_lines l ON l.invoice_number = i.invoice_number
-      GROUP BY i.invoice_number
-      ORDER BY i.created_at DESC, i.invoice_number DESC
-    `).all()
-
+    const rows = db.prepare(`${invoiceQuery} ORDER BY i.created_at DESC, i.invoice_number DESC`).all()
+    const linesByInvoice = new Map()
+    for (const line of db.prepare(`${lineQuery} ORDER BY invoice_number, line_index`).iterate()) {
+      if (!linesByInvoice.has(line.invoice_number)) linesByInvoice.set(line.invoice_number, [])
+      linesByInvoice.get(line.invoice_number).push(line)
+    }
     const distanceConfig = readDistanceConfig(db)
-    const invoices = rows.map((row) => buildReadinessEntry(row, undefined, distanceConfig))
+    const today = getBusinessDateString()
+    const invoices = rows.map(row => buildReadinessEntry(
+      row, linesByInvoice.get(row.invoice_number) || [], undefined, distanceConfig, today,
+    ))
     const readyCount = invoices.filter((invoice) => invoice.ready).length
 
     return {
@@ -117,11 +137,37 @@ function readEwayReadiness() {
   }
 }
 
-function buildReadinessEntry(row, overrideDistanceKm, distanceConfig = {}) {
+function buildReadinessEntry(row, lines, overrideDistanceKm, distanceConfig, today) {
   const distance = resolveDistanceKm(row, overrideDistanceKm, distanceConfig)
   const destination = deriveDestination(row)
   const missingFields = []
   const warnings = []
+  const blockingReasons = []
+  if (row.invoice_date) {
+    if (!parseDateOnly(row.invoice_date) || row.invoice_date > today) {
+      blockingReasons.push('Invoice date is invalid or in the future')
+    } else if ((Date.parse(today) - Date.parse(row.invoice_date)) / 86400000 > 180) {
+      blockingReasons.push('Invoice is older than 180 days')
+    }
+  }
+  if (!destination.billingStateCode) missingFields.push('billing_state')
+  if (!destination.stateCode) missingFields.push('ship_to_state')
+  if (lines.some(line => !validBulkHsn.test(sanitize(line.hsn_code_snapshot)))) {
+    blockingReasons.push(`A saved invoice line needs a valid HSN of at least ${minimumHsnDigits} digits`)
+  }
+  const taxable = roundAmount(lines.reduce((sum, line) => sum + line.taxable_value, 0))
+  const quantity = lines.reduce((sum, line) => sum + line.quantity, 0)
+  if (roundAmount(quantity) !== roundAmount(row.quantity) || taxable !== roundAmount(row.taxable_value)) {
+    blockingReasons.push('Saved line quantities or taxable values disagree with the invoice totals')
+  }
+  if (destination.billingStateCode && destination.billingStateCode !== supplier.stateCode) {
+    blockingReasons.push('Interstate billing requires an invoice with IGST treatment')
+  } else if (roundAmount(taxable * 0.09) !== roundAmount(row.cgst) || roundAmount(taxable * 0.09) !== roundAmount(row.sgst)) {
+    blockingReasons.push('Saved GST amounts disagree with the invoice lines')
+  }
+  if (roundAmount(row.non_taxable_value + taxable + row.cgst + row.sgst) !== roundAmount(row.total)) {
+    blockingReasons.push('Saved amounts disagree with the invoice total')
+  }
 
   if (!row.invoice_key) missingFields.push('invoice_key')
   if (!row.invoice_date) missingFields.push('invoice_date')
@@ -130,7 +176,7 @@ function buildReadinessEntry(row, overrideDistanceKm, distanceConfig = {}) {
   if (!distance.distanceKm) missingFields.push('distance_km')
   if (!destination.pincode) missingFields.push('ship_to_pincode')
   if (!destination.place) missingFields.push('ship_to_place')
-  if (!row.line_count) missingFields.push('line_items')
+  if (!lines.length) missingFields.push('line_items')
 
   if (distance.source === 'ambiguous-buyer') {
     warnings.push('Buyer has multiple historical distances; enter distance manually.')
@@ -148,14 +194,15 @@ function buildReadinessEntry(row, overrideDistanceKm, distanceConfig = {}) {
     buyerGstin: row.buyer_gstin_snapshot || '',
     vehicleNumber: row.vehicle_number || '',
     total: Number(row.total || 0),
-    lineCount: Number(row.line_count || 0),
+    lineCount: lines.length,
     distanceKm: distance.distanceKm,
     distanceSource: distance.source,
     shipToPlace: destination.place,
     shipToPincode: destination.pincode,
     missingFields,
     warnings,
-    ready: missingFields.length === 0,
+    blockingReasons,
+    ready: missingFields.length === 0 && blockingReasons.length === 0,
   }
 }
 
@@ -163,35 +210,7 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
   const safeInvoiceKey = normalizeInvoiceKey(invoiceKey)
   const db = openDb()
   try {
-    const invoice = db.prepare(`
-      SELECT
-        i.invoice_number,
-        i.invoice_key,
-        i.invoice_date,
-        i.vehicle_number,
-        i.quantity,
-        i.amount,
-        i.non_taxable_value,
-        i.taxable_value,
-        i.cgst,
-        i.sgst,
-        i.taxable_after_gst,
-        i.total,
-        i.buyer_code,
-        i.buyer_name_snapshot,
-        i.buyer_gstin_snapshot,
-        i.ship_to_name_snapshot,
-        i.ship_to_address_snapshot,
-        i.buyer_address_line1_snapshot AS address_line1,
-        i.buyer_address_line2_snapshot AS address_line2,
-        i.buyer_address_line3_snapshot AS address_line3,
-        i.buyer_city_state_pin_snapshot AS city_state_pin,
-        b.ship_to_name,
-        b.ship_to_address
-      FROM invoices i
-      LEFT JOIN buyers b ON b.buyer_code = i.buyer_code
-      WHERE i.invoice_key = ?
-    `).get(safeInvoiceKey)
+    const invoice = db.prepare(`${invoiceQuery} WHERE i.invoice_key = ?`).get(safeInvoiceKey)
 
     if (!invoice) {
       const error = new Error('Invoice was not found.')
@@ -199,28 +218,11 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
       throw error
     }
 
-    const lines = db.prepare(`
-      SELECT
-        line_index,
-        item_description_snapshot,
-        hsn_code_snapshot,
-        quantity,
-        non_taxable_value,
-        taxable_value
-      FROM invoice_lines
-      WHERE invoice_number = ?
-      ORDER BY line_index
-    `).all(invoice.invoice_number)
-
-    const distanceConfig = readDistanceConfig(db)
-    const readiness = buildReadinessEntry(
-      { ...invoice, line_count: lines.length },
-      options.distanceKm,
-      distanceConfig,
-    )
-
-    if (readiness.missingFields.length) {
-      const error = new Error(`E-way JSON is missing: ${readiness.missingFields.join(', ')}`)
+    const lines = db.prepare(`${lineQuery} WHERE invoice_number = ? ORDER BY line_index`).all(invoice.invoice_number)
+    const readiness = buildReadinessEntry(invoice, lines, options.distanceKm, readDistanceConfig(db), getBusinessDateString())
+    if (!readiness.ready) {
+      const reasons = [...readiness.blockingReasons, ...readiness.missingFields.map(field => `Missing ${field}`)]
+      const error = new Error(reasons.join('. '))
       error.statusCode = 400
       error.details = readiness
       throw error
@@ -228,7 +230,6 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
 
     const destination = deriveDestination(invoice)
     const itemList = buildItemList(lines)
-    const mainHsnCode = itemList[0]?.hsnCode || 7010
     const billToShipTo = isBillToShipTo(invoice)
 
     return {
@@ -258,9 +259,9 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
           toAddr2: destination.address2,
           toPlace: destination.place,
           toPincode: destination.pincode,
-          toStateCode: destination.stateCode,
+          toStateCode: destination.billingStateCode,
           actualToStateCode: destination.stateCode,
-          totalValue: roundAmount(Number(invoice.non_taxable_value || 0) + Number(invoice.taxable_value || 0)),
+          totalValue: roundAmount(invoice.taxable_value),
           cgstValue: roundAmount(invoice.cgst),
           sgstValue: roundAmount(invoice.sgst),
           igstValue: 0,
@@ -276,7 +277,7 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
           transDocDate: '',
           vehicleNo: normalizeVehicleNumber(invoice.vehicle_number),
           vehicleType: 'R',
-          mainHsnCode,
+          mainHsnCode: itemList[0].hsnCode,
           itemList,
         },
       ],
@@ -289,54 +290,20 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
 }
 
 function buildItemList(lines) {
-  const items = []
-  let itemNo = 1
-
-  lines.forEach((line) => {
-    const productName = normalizeProductName(line.item_description_snapshot)
-    const hsnCode = normalizeHsnCode(line.hsn_code_snapshot)
-    const quantity = roundAmount(line.quantity)
-    const taxableValue = roundAmount(line.taxable_value)
-    const nonTaxableValue = roundAmount(line.non_taxable_value)
-
-    if (taxableValue > 0) {
-      items.push({
-        itemNo,
-        productName,
-        productDesc: line.item_description_snapshot,
-        hsnCode,
-        quantity,
-        qtyUnit: 'NOS',
-        taxableAmount: taxableValue,
-        sgstRate: 9,
-        cgstRate: 9,
-        igstRate: 0,
-        cessRate: 0,
-        cessNonAdvol: 0,
-      })
-      itemNo += 1
-    }
-
-    if (nonTaxableValue > 0) {
-      items.push({
-        itemNo,
-        productName,
-        productDesc: line.item_description_snapshot,
-        hsnCode,
-        quantity,
-        qtyUnit: 'NOS',
-        taxableAmount: nonTaxableValue,
-        sgstRate: 0,
-        cgstRate: 0,
-        igstRate: 0,
-        cessRate: 0,
-        cessNonAdvol: 0,
-      })
-      itemNo += 1
-    }
-  })
-
-  return items
+  return lines.map((line, index) => ({
+    itemNo: index + 1,
+    productName: normalizeProductName(line.item_description_snapshot),
+    productDesc: line.item_description_snapshot,
+    hsnCode: sanitize(line.hsn_code_snapshot),
+    quantity: line.quantity,
+    qtyUnit: 'NOS',
+    taxableAmount: roundAmount(line.taxable_value),
+    sgstRate: 9,
+    cgstRate: 9,
+    igstRate: 0,
+    cessRate: 0,
+    cessNonAdvol: 0,
+  }))
 }
 
 function readDistanceConfig(db) {
@@ -385,9 +352,7 @@ function resolveDistanceKm(invoice, overrideDistanceKm, distanceConfig = {}) {
 function deriveDestination(invoice) {
   const shipToName = sanitize(invoice.ship_to_name_snapshot ?? invoice.ship_to_name)
   const shipToAddress = sanitize(invoice.ship_to_address_snapshot ?? invoice.ship_to_address)
-  const hasDistinctShipTo =
-    shipToAddress &&
-    shipToName.toUpperCase() !== 'SAME AS TO'
+  const hasDistinctShipTo = isBillToShipTo(invoice)
 
   const sourceText = hasDistinctShipTo
     ? shipToAddress
@@ -399,16 +364,22 @@ function deriveDestination(invoice) {
       ].filter(Boolean).join(' ')
 
   const pincode = extractPincode(sourceText)
-  const state = stateFromGstin(invoice.buyer_gstin_snapshot)
-  const place = extractPlace(sourceText, pincode)
+  const billingState = stateFromGstin(invoice.buyer_gstin_snapshot)
+  // Legacy Waluj delivery snapshots carry the India Post PIN but omit the state.
+  const pinState = pincode === 431136 ? stateCodeByGstinPrefix[27] : null
+  const stateText = hasDistinctShipTo ? sourceText : invoice.city_state_pin || sourceText
+  const addressState = shippingStates.find(state => state.pattern.test(stateText))
+  const state = addressState || pinState || (hasDistinctShipTo ? null : billingState)
+  const stateConflict = addressState && pinState && addressState.stateCode !== pinState.stateCode
+  const place = extractPlace(addressState && addressState.stateCode !== 7 ? sourceText.replace(addressState.pattern, '') : sourceText)
 
   return {
     address1: sanitize(hasDistinctShipTo ? shipToName : invoice.address_line1) || invoice.buyer_name_snapshot,
     address2: sanitize(hasDistinctShipTo ? shipToAddress : [invoice.address_line2, invoice.address_line3].filter(Boolean).join(' ')),
     place,
     pincode,
-    stateName: state.stateName,
-    stateCode: state.stateCode,
+    billingStateCode: billingState?.stateCode,
+    stateCode: stateConflict ? null : state?.stateCode,
     source: hasDistinctShipTo ? 'ship-to-address' : 'buyer-master-guess',
   }
 }
@@ -425,8 +396,13 @@ function isBillToShipTo(invoice) {
 
 function stateFromGstin(gstin) {
   const prefix = String(gstin || '').slice(0, 2)
-  return stateCodeByGstinPrefix[prefix] || supplier
+  return stateCodeByGstinPrefix[prefix] || null
 }
+
+const shippingStates = Object.values(stateCodeByGstinPrefix)
+  .filter(state => state.stateCode !== 28)
+  .sort((a, b) => b.stateName.length - a.stateName.length)
+  .map(state => ({ ...state, pattern: new RegExp(`\\b${state.stateName}\\b`, 'i') }))
 
 function extractPincode(value) {
   const compact = String(value || '').replace(/\s+/g, ' ')
@@ -440,7 +416,7 @@ const genericAddressWords = new Set([
   'FLOOR', 'LANE', 'STREET', 'ST', 'AVENUE', 'AVE', 'NO', 'NUMBER', 'AREA'
 ])
 
-function extractPlace(value, pincode) {
+function extractPlace(value) {
   const source = sanitize(value)
     .replace(/(\d{3})\s?(\d{3})(?!\d)/g, '')
     .replace(/\bMAHARASHTRA\b/gi, '')
@@ -469,11 +445,6 @@ function normalizeVehicleNumber(value) {
 
 function normalizeProductName(value) {
   return sanitize(value).split('(')[0].slice(0, 100) || 'GLASS BOTTLES'
-}
-
-function normalizeHsnCode(value) {
-  const match = String(value || '').match(/\d+/)
-  return match ? Number(match[0]) : 7010
 }
 
 function formatIndianDate(value) {

@@ -22,7 +22,7 @@ try {
     const core = await import('./server/invoice-core.js');
     await core.dbReady;
     await core.generateAndSaveInvoice({buyerCode:'B001',shipToOptionId:'bill_to',
-      vehicleNumber:'MH12AB1234',invoiceDate:'2026-05-01',lineItems:[{itemCode:'I001',bags:'1'}]});
+      vehicleNumber:'MH12AB1234',invoiceDate:(await import('./server/date-utils.js')).getBusinessDateString(),lineItems:[{itemCode:'I001',bags:'1'}]});
   `])
   const files = []
   for (const directory of ['server', 'src']) {

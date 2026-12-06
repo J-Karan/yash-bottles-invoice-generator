@@ -1,5 +1,13 @@
 const changeLogEntries = [
   {
+    version: '0.3.19',
+    title: 'E-way bill quantities and taxable values',
+    changes: [
+      'Each saved bottle line appears once in the JSON with its physical quantity, HSN and taxable value. The export carries the full issued invoice total.',
+      'Invoice history explains when the document date, delivery state, HSN or saved tax amounts prevent E-way export.',
+    ],
+  },
+  {
     version: '0.3.18',
     title: 'Historical invoice edits and Excel totals',
     changes: [

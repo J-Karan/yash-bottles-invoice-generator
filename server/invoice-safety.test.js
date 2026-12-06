@@ -100,7 +100,8 @@ it('preserves payment tracking on edits and protects older invoice numbers', asy
 })
 
 it('preserves buyer and destination snapshots after master edits', async () => {
-  const saved = await core.generateAndSaveInvoice(input)
+  const invoiceDate = (await import('./date-utils.js')).getBusinessDateString()
+  const saved = await core.generateAndSaveInvoice({ ...input, invoiceDate })
   const before = eway.buildEwayBulkJson(saved.invoice.invoiceKey)
   const draft = await core.readInvoiceDraft(saved.invoice.invoiceKey)
   const buyer = (await core.readBuyers()).find((entry) => entry.Buyer_Code === input.buyerCode)

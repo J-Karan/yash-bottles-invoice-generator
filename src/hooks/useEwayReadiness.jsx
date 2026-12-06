@@ -87,6 +87,9 @@ function useEwayReadiness({
     }
 
     const distance = Number(getEwayDistance(readiness))
+    if (readiness.blockingReasons?.length) {
+      return { canDownload: false, reason: readiness.blockingReasons.join('. '), readiness, needsDistanceInput: false }
+    }
     const unresolved = (readiness.missingFields || []).filter((field) => field !== 'distance_km')
     const needsDistanceInput = (readiness.missingFields || []).includes('distance_km') && unresolved.length === 0
 

@@ -157,6 +157,7 @@ current version number, and clicking it opens the in-app change log before login
 
 Current release:
 
+- `0.3.19` exports each E-way item once, preserves saved taxable and invoice values, and checks document age, states, HSN and totals. The default minimum HSN length is four digits. Set `EWAY_MIN_HSN_DIGITS=6` if the preceding financial year aggregate turnover exceeded INR 5 crore.
 - `0.3.18` preserves historical invoice snapshots during editing, corrects fully taxable Excel lines, recovers interrupted deletions, and checks database readiness before serving traffic.
 - `0.3.17` strengthened login, request validation, and dependency security.
 
