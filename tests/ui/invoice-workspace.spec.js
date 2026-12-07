@@ -166,7 +166,7 @@ async function expectNoHorizontalOverflow(page) {
 
 async function clickWorkspaceAction(page, name) {
   const action = page.getByRole('button', { name, exact: true })
-  if (!(await action.isVisible())) await page.getByRole('button', { name: 'More', exact: true }).click()
+  if (page.viewportSize().width <= 600 && !(await action.isVisible())) await page.getByRole('button', { name: 'More', exact: true }).click()
   await action.click()
 }
 

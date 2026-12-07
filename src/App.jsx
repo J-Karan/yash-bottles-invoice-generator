@@ -90,7 +90,7 @@ function App() {
     const fields = topFields.current
     setPastInvoiceHeader(false)
     if (!fields) return
-    const observer = new IntersectionObserver(([entry]) => {
+    const observer = new window.IntersectionObserver(([entry]) => {
       setPastInvoiceHeader(entry.boundingClientRect.bottom <= 0)
     })
     observer.observe(fields)
