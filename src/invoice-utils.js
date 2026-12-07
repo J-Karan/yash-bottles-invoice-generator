@@ -169,7 +169,7 @@ function syncInvoiceForm(current, buyers, items) {
   return {
     ...current,
     buyerCode,
-    shipToOptionId: resolveShipToOptionId(current.shipToOptionId, selectedBuyer),
+    shipToOptionId: resolveShipToOptionId(current.buyerCode === buyerCode ? current.shipToOptionId : '', selectedBuyer),
     lineItems,
   }
 }

@@ -164,6 +164,12 @@ async function expectNoHorizontalOverflow(page) {
   expect(hasOverflow).toBe(false)
 }
 
+async function clickWorkspaceAction(page, name) {
+  const action = page.getByRole('button', { name, exact: true })
+  if (!(await action.isVisible())) await page.getByRole('button', { name: 'More', exact: true }).click()
+  await action.click()
+}
+
 test('master loading can recover and logout removes the previous draft', async ({ page }) => {
   await mockAuthenticatedApis(page)
   let fail = true
@@ -178,7 +184,7 @@ test('master loading can recover and logout removes the previous draft', async (
   fail = false
   await page.getByRole('button', { name: 'Retry loading buyers and items' }).click()
   await page.getByLabel('Vehicle number').fill('MH12ZZ9999')
-  await page.getByRole('button', { name: 'Log Out', exact: true }).click()
+  await clickWorkspaceAction(page, 'Log Out')
   await page.getByLabel('Username').fill('test-user')
   await page.getByLabel('Password', { exact: true }).fill('test-password')
   await page.getByRole('button', { name: 'Enter Workspace' }).click()
@@ -200,7 +206,7 @@ test('saving locks inputs and explicit regeneration preserves the saved invoice 
   await page.getByRole('button', { name: 'Generate invoice', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Generating files...' })).toBeDisabled()
   await expect(page.getByLabel('Number of bags')).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Log Out', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: page.viewportSize().width <= 600 ? 'More' : 'Log Out', exact: true })).toBeDisabled()
   release()
   await expect(page.getByRole('button', { name: 'Invoice saved', exact: true })).toBeDisabled()
   expect(requests).toHaveLength(1)
@@ -219,11 +225,11 @@ test('admin edits require save or discard before switching records and views', a
   await page.addInitScript(() => localStorage.setItem('invoiceAdminToken', 'admin-test'))
   await page.route('**/api/buyers/B001', route => route.fulfill({ json: { buyer: route.request().postDataJSON() } }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Manage Buyers' }).click()
+  await clickWorkspaceAction(page, 'Manage Buyers')
   await page.locator('.admin-list-card').first().click()
   if (page.viewportSize().width <= 960) await expect(page.getByRole('heading', { name: 'Edit buyer B001' })).toBeFocused()
   await page.getByLabel('Buyer name', { exact: true }).fill('Changed buyer')
-  await page.getByRole('button', { name: 'Manage Items' }).click()
+  await clickWorkspaceAction(page, 'Manage Items')
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.getByRole('button', { name: 'Keep editing' }).click()
   await expect(page.getByLabel('Buyer name', { exact: true })).toHaveValue('Changed buyer')
@@ -232,7 +238,7 @@ test('admin edits require save or discard before switching records and views', a
   await expect(page.getByLabel('Buyer name', { exact: true })).toHaveValue('Zen Bottlers')
   await page.locator('.admin-list-card').first().click()
   await page.getByLabel('Buyer name', { exact: true }).fill('Saved buyer')
-  await page.getByRole('button', { name: 'Manage Items' }).click()
+  await clickWorkspaceAction(page, 'Manage Items')
   await page.getByRole('button', { name: 'Save and continue' }).click()
   await expect(page.getByRole('heading', { name: 'Items', exact: true })).toBeVisible()
 })
@@ -242,7 +248,7 @@ test('expired app session during an admin save returns to workspace login', asyn
   await page.addInitScript(() => localStorage.setItem('invoiceAdminToken', 'admin-test'))
   await page.route('**/api/buyers/B001', route => route.fulfill({ status: 401, json: { error: 'Session expired. Log in again.' } }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Manage Buyers' }).click()
+  await clickWorkspaceAction(page, 'Manage Buyers')
   await page.locator('.admin-list-card').first().click()
   await page.getByLabel('Buyer name', { exact: true }).fill('Unsaved buyer')
   await page.getByRole('button', { name: 'Update buyer' }).click()
@@ -262,7 +268,7 @@ test('history pages and searches the archive through the server', async ({ page 
     } })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Invoice History' }).click()
+  await page.getByRole('button', { name: /^(Invoice )?History$/ }).click()
   await expect(page.getByText('Newest page', { exact: true }).filter({ visible: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Next page' }).click()
   await expect(page.getByText('Older page', { exact: true }).filter({ visible: true }).first()).toBeVisible()
@@ -327,10 +333,12 @@ test('invoice workspace supports core interactions', async ({ page }, testInfo) 
   await expect(page.locator('.workspace-bar-metrics')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('invoice-workspace.png'), fullPage: true })
 
+  await expect(page.getByLabel('Ship to address')).toHaveValue('master_ship_to')
   await page.getByLabel('Buyer name').selectOption('B002')
   await expect(page.getByLabel('Ship to address')).toHaveValue('bill_to')
-  await page.getByRole('button', { name: 'Add item' }).click()
+  await page.getByRole('button', { name: 'Add next item' }).click()
   const secondLineItem = page.locator('.line-items-list article').filter({ hasText: 'Item 2' })
+  await expect(secondLineItem.getByRole('combobox')).toBeFocused()
   await expect(secondLineItem).toBeVisible()
   await page.getByRole('button', { name: 'Remove' }).last().click()
   await expect(secondLineItem).toHaveCount(0)
@@ -376,8 +384,8 @@ test('history, payment, and admin gates remain usable', async ({ page }, testInf
   await mockAuthenticatedApis(page)
   await page.goto('/')
 
-  await page.getByRole('button', { name: 'Invoice History' }).click()
-  await expect(page.getByRole('heading', { name: 'Invoice History' })).toBeVisible()
+  await page.getByRole('button', { name: /^(Invoice )?History$/ }).click()
+  await expect(page.getByRole('heading', { name: /^(Invoice )?History$/ })).toBeVisible()
   await expectAnyVisibleText(page, 'Acme Packaging')
   await expect(page.locator('.history-total-cell').first()).toHaveCSS('white-space', 'nowrap')
   const visibleDistanceInput = page.locator('input[aria-label="Distance KM for 001/2026-27"]:visible')
@@ -422,14 +430,14 @@ test('history, payment, and admin gates remain usable', async ({ page }, testInf
   await page.screenshot({ path: testInfo.outputPath('payment-modal.png'), fullPage: true })
   await page.getByRole('button', { name: 'Cancel' }).click()
 
-  await page.getByRole('button', { name: 'Manage Buyers' }).click()
+  await clickWorkspaceAction(page, 'Manage Buyers')
   await expect(page.getByRole('heading', { name: 'Admin Login Required' })).toBeVisible()
   await page.getByLabel('Admin password').fill('admin-pass')
   await page.getByRole('button', { name: 'Log in as admin' }).click()
   await expect(page.getByRole('heading', { name: 'Buyers' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('buyer-admin-tab.png'), fullPage: true })
 
-  await page.getByRole('button', { name: 'Manage Items' }).click()
+  await clickWorkspaceAction(page, 'Manage Items')
   await expect(page.getByRole('heading', { name: 'Items' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('item-admin-tab.png'), fullPage: true })
   await expectNoHorizontalOverflow(page)
@@ -447,7 +455,7 @@ test('historical preview uses saved buyer and shipping details', async ({ page }
     },
   } }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Invoice History' }).click()
+  await page.getByRole('button', { name: /^(Invoice )?History$/ }).click()
   await page.getByRole('button', { name: /Preview invoice 001\/2026-27/ }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Original Buyer Name', { exact: true })).toBeVisible()
@@ -466,7 +474,12 @@ test('mobile layout keeps invoice and history actions reachable', async ({ page 
   await page.screenshot({ path: testInfo.outputPath('mobile-invoice-workspace.png'), fullPage: true })
 
   if (page.viewportSize().width <= 960) {
-    for (let index = 1; index < 8; index++) await page.getByRole('button', { name: 'Add item', exact: true }).click()
+    const dateIsTappable = await page.getByLabel('Invoice date').evaluate(input => {
+      const box = input.getBoundingClientRect()
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input
+    })
+    expect(dateIsTappable).toBe(true)
+    for (let index = 1; index < 8; index++) await page.getByRole('button', { name: 'Add next item', exact: true }).click()
     await page.locator('.line-item-card').nth(3).scrollIntoViewIfNeeded()
     const saveBar = await page.locator('.invoice-submit-bar').boundingBox()
     expect(saveBar.y).toBeGreaterThanOrEqual(0)
@@ -474,7 +487,7 @@ test('mobile layout keeps invoice and history actions reachable', async ({ page 
     await expect(page.getByRole('button', { name: 'Show invoice preview' })).toBeVisible()
   }
 
-  await page.getByRole('button', { name: 'Invoice History' }).click()
+  await page.getByRole('button', { name: /^(Invoice )?History$/ }).click()
   await expectAnyVisibleText(page, 'Acme Packaging')
   await expectNoHorizontalOverflow(page)
   await page.screenshot({ path: testInfo.outputPath('mobile-history-view.png'), fullPage: true })

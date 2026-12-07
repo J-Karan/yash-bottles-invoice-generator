@@ -49,7 +49,7 @@ test('an issued invoice survives a price change, a vehicle edit and both downloa
     })
     expect(update.ok()).toBeTruthy()
     await page.reload()
-    await page.getByRole('button', { name: 'Invoice History' }).click()
+    await page.getByRole('button', { name: /^(Invoice )?History$/ }).click()
     await page.getByRole('button', { name: /Edit invoice/ }).click()
     await page.getByLabel('Vehicle number').fill('MH01TEST02')
     await page.getByRole('button', { name: 'Regenerate invoice' }).click()

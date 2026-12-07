@@ -83,6 +83,19 @@ function App() {
   const [mastersRefreshing, setMastersRefreshing] = useState(false)
   const [previewExpanded, setPreviewExpanded] = useState(false)
   const [historyPage, setHistoryPage] = useState({ offset: 0, limit: 50, total: 0 })
+  const pendingLineFocus = useRef(null)
+  const topFields = useRef(null)
+  const [pastInvoiceHeader, setPastInvoiceHeader] = useState(false)
+  useEffect(() => {
+    const fields = topFields.current
+    setPastInvoiceHeader(false)
+    if (!fields) return
+    const observer = new IntersectionObserver(([entry]) => {
+      setPastInvoiceHeader(entry.boundingClientRect.bottom <= 0)
+    })
+    observer.observe(fields)
+    return () => observer.disconnect()
+  }, [activeView, loading, appToken, showChangeLog, appSessionChecking])
   const historyRequest = useRef(0)
   const historyTimer = useRef(null)
   const lastHistorySearch = useRef('')
@@ -704,7 +717,7 @@ function App() {
       setForm((current) => ({
         ...current,
         buyerCode: value,
-        shipToOptionId: resolveShipToOptionId(current.shipToOptionId, buyer),
+        shipToOptionId: resolveShipToOptionId('', buyer),
       }))
       return
     }
@@ -734,9 +747,11 @@ function App() {
     }
 
     setError('')
+    const line = createLineItem(items[0]?.Item_Code || '')
+    pendingLineFocus.current = line.id
     setForm((current) => ({
       ...current,
-      lineItems: [...current.lineItems, createLineItem(items[0]?.Item_Code || '')],
+      lineItems: [...current.lineItems, line],
     }))
   }
 
@@ -1134,7 +1149,7 @@ function App() {
             ) : null}
 
             <fieldset className="invoice-fields" disabled={submitting || Boolean(result) || !mastersReady}>
-            <div className="top-fields">
+            <div className="top-fields" ref={topFields}>
               <label className="field-span-2">
                 <span>Buyer name</span>
                 <select name="buyerCode" value={form.buyerCode} onChange={updateInvoiceField}>
@@ -1193,14 +1208,7 @@ function App() {
                   <span className="section-label">Invoice items</span>
                   <p>Add up to {maxLineItems} items.</p>
                 </div>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={addLineItem}
-                  disabled={form.lineItems.length >= maxLineItems}
-                >
-                  Add item
-                </button>
+
               </div>
 
               {form.lineItems.length >= maxLineItems ? (
@@ -1226,6 +1234,13 @@ function App() {
                         <label>
                           <span>Description of item</span>
                           <select
+                            ref={element => {
+                              if (element && pendingLineFocus.current === line.id) {
+                                pendingLineFocus.current = null
+                                element.focus({ preventScroll: true })
+                                element.scrollIntoView({ block: 'center' })
+                              }
+                            }}
                             value={line.itemCode}
                             onChange={(event) => updateLineItem(line.id, 'itemCode', event.target.value)}
                           >
@@ -1284,6 +1299,14 @@ function App() {
                   </article>
                 ))}
               </div>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={addLineItem}
+                  disabled={form.lineItems.length >= maxLineItems}
+                >
+                  Add next item
+                </button>
             </div>
 
             <div className="calc-grid">
@@ -1308,7 +1331,7 @@ function App() {
 
             {error ? <p className="error-banner" role="alert">{error}</p> : null}
 
-            <div className="invoice-submit-bar">
+            <div className={pastInvoiceHeader ? "invoice-submit-bar sticky-submit" : "invoice-submit-bar"}>
               <div><span>{result ? 'Saved total' : 'Invoice total'}</span><strong>{formatMoney(computedTotals.total)}</strong></div>
             <button className="primary-button" type="submit" disabled={submitting || Boolean(result) || !mastersReady}>
               {submitting ? 'Generating files...' : result ? 'Invoice saved' : editingInvoice ? 'Regenerate invoice' : 'Generate invoice'}
