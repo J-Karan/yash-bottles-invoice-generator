@@ -143,7 +143,7 @@ describe('E-way readiness integration', () => {
     })
     const bill = payload.billLists[0]
 
-    assert.equal(payload.version, '1.0.0621')
+    assert.equal(payload.version, '1.1.1026')
     assert.equal(bill.docNo, invoice.invoiceNumber)
     assert.ok(bill.transDistance > 0)
     assert.ok(bill.itemList.length > 0)

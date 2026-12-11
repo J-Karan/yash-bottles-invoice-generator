@@ -88,7 +88,7 @@ const invoiceQuery = `
 `
 
 const lineQuery = `
-  SELECT invoice_number, line_index, item_description_snapshot, hsn_code_snapshot, quantity, taxable_value
+  SELECT invoice_number, line_index, item_description_snapshot, hsn_code_snapshot, quantity, taxable_value, non_taxable_value
   FROM invoice_lines
 `
 
@@ -156,9 +156,13 @@ function buildReadinessEntry(row, lines, overrideDistanceKm, distanceConfig, tod
     blockingReasons.push(`A saved invoice line needs a valid HSN of at least ${minimumHsnDigits} digits`)
   }
   const taxable = roundAmount(lines.reduce((sum, line) => sum + line.taxable_value, 0))
+  const nonTaxable = roundAmount(lines.reduce((sum, line) => sum + line.non_taxable_value, 0))
   const quantity = lines.reduce((sum, line) => sum + line.quantity, 0)
   if (roundAmount(quantity) !== roundAmount(row.quantity) || taxable !== roundAmount(row.taxable_value)) {
     blockingReasons.push('Saved line quantities or taxable values disagree with the invoice totals')
+  }
+  if (nonTaxable !== roundAmount(row.non_taxable_value)) {
+    blockingReasons.push('Saved non-taxable line values disagree with the invoice Other Amount')
   }
   if (destination.billingStateCode && destination.billingStateCode !== supplier.stateCode) {
     blockingReasons.push('Interstate billing requires an invoice with IGST treatment')
@@ -233,10 +237,9 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
     const billToShipTo = isBillToShipTo(invoice)
 
     return {
-      version: '1.0.0621',
+      version: '1.1.1026',
       billLists: [
         {
-          genMode: 'Excel',
           userGstin: supplier.gstin,
           supplyType: 'O',
           subSupplyType: 1,
@@ -267,7 +270,7 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
           igstValue: 0,
           cessValue: 0,
           TotNonAdvolVal: 0,
-          OthValue: 0,
+          OthValue: roundAmount(invoice.non_taxable_value),
           totInvValue: roundAmount(invoice.total),
           transMode: 1,
           transDistance: Number(readiness.distanceKm),

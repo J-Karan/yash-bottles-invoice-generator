@@ -1,5 +1,12 @@
 const changeLogEntries = [
   {
+    version: '0.3.20',
+    title: 'E-way bill bulk upload totals',
+    changes: [
+      'E-way JSON uses bulk format 1.1.1026 and includes the saved non-taxable amount in Other Amount so the figures add up to the issued invoice total.',
+    ],
+  },
+  {
     version: '0.3.19',
     title: 'E-way bill quantities and taxable values',
     changes: [

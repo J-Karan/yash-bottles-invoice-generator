@@ -36,13 +36,24 @@ function checkBlocked(message) {
 
 it('exports one quantity per physical line, the assessable margin and the issued total', () => {
   const [first, second] = db.prepare('SELECT id FROM invoice_lines WHERE invoice_number=? ORDER BY line_index').all(invoice.invoiceNumber)
-  db.prepare('UPDATE invoice_lines SET quantity=30000, taxable_value=3000, hsn_code_snapshot=? WHERE id=?').run('070100', first.id)
-  db.prepare('UPDATE invoice_lines SET quantity=100, taxable_value=0 WHERE id=?').run(second.id)
-  db.prepare('UPDATE invoices SET quantity=30100, taxable_value=3000, non_taxable_value=76500, cgst=270, sgst=270, total=80040 WHERE invoice_key=?').run(invoice.invoiceKey)
+  db.prepare('UPDATE invoice_lines SET quantity=30000, taxable_value=3000, non_taxable_value=76000.15, hsn_code_snapshot=? WHERE id=?').run('070100', first.id)
+  db.prepare('UPDATE invoice_lines SET quantity=100, taxable_value=0, non_taxable_value=500.05 WHERE id=?').run(second.id)
+  db.prepare('UPDATE invoices SET quantity=30100, taxable_value=3000, non_taxable_value=76500.20, cgst=270, sgst=270, total=80040.20 WHERE invoice_key=?').run(invoice.invoiceKey)
   const bill = download()
   assert.deepEqual(bill.itemList.map(i => [i.quantity, i.taxableAmount, i.hsnCode]), [[30000, 3000, '070100'], [100, 0, '7010']])
   assert.deepEqual([bill.mainHsnCode, bill.totalValue, bill.OthValue, bill.cgstValue, bill.sgstValue, bill.totInvValue],
-    ['070100', 3000, 0, 270, 270, 80040])
+    ['070100', 3000, 76500.20, 270, 270, 80040.20])
+  assert.equal(bill.toGstin, '27ABCDE1234F1Z5')
+  const components = [bill.totalValue, bill.cgstValue, bill.sgstValue, bill.igstValue,
+    bill.cessValue, bill.TotNonAdvolVal, bill.OthValue]
+  assert.equal(components.reduce((sum, value) => sum + Math.round(value * 100), 0), Math.round(bill.totInvValue * 100))
+})
+
+it('exports zero Other Amount for a fully taxable invoice and blocks inconsistent saved line values', () => {
+  db.prepare('UPDATE invoices SET total=ROUND(total-non_taxable_value, 2), non_taxable_value=0 WHERE invoice_key=?').run(invoice.invoiceKey)
+  checkBlocked(/non-taxable line values/)
+  db.prepare('UPDATE invoice_lines SET non_taxable_value=0 WHERE invoice_number=?').run(invoice.invoiceNumber)
+  assert.equal(download().OthValue, 0)
 })
 
 it('uses the Indian calendar date for the inclusive 180-day generation window', () => {
