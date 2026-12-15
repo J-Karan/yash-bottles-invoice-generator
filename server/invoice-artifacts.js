@@ -32,12 +32,6 @@ export function invoiceArtifactPaths(invoiceDate, invoiceKey) {
   ]
 }
 
-async function deleteInvoiceArtifacts(invoiceDate, invoiceKey) {
-  await Promise.all(invoiceArtifactPaths(invoiceDate, invoiceKey).map(async file => {
-    await deleteGeneratedFile(path.dirname(file), path.basename(file))
-  }))
-}
-
 async function deleteInvoiceArtifactsLegacyNumericMonth(invoiceDate, invoiceKey) {
   const financialYear = resolveFinancialYearForStorage(invoiceDate, invoiceKey)
   const numericMonth = resolveMonthBucketNumeric(invoiceDate)
@@ -158,7 +152,6 @@ function resolveMonthBucketNumeric(invoiceDate) {
 export {
   buildInvoiceFileTargets,
   deleteGeneratedFile,
-  deleteInvoiceArtifacts,
   deleteInvoiceArtifactsLegacyFullMonth,
   deleteInvoiceArtifactsLegacyNumericMonth,
   fileExists,

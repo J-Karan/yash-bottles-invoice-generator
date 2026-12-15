@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 const ewayBillPortalUrl = 'https://ewaybillgst.gov.in/Login.aspx'
 
 function useEwayReadiness({
+  invoiceHistory,
+  issuedKey,
   appFetch,
   downloadProtectedFile,
   readResponseJson,
@@ -19,48 +21,59 @@ function useEwayReadiness({
     [ewayReadiness],
   )
 
-  async function refreshEwayReadiness() {
-    setEwayLoading(true)
+  useEffect(() => {
+    const keys = new Set(invoiceHistory.map(row => row.invoiceKey))
+    if (issuedKey) keys.add(issuedKey)
     setEwayError('')
+    setEwayReadiness([])
+    setEwayLoading(keys.size > 0)
+    if (!keys.size) return
 
-    try {
-      const response = await appFetch('/api/eway/readiness')
-      const data = await readResponseJson(response)
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to load E-way readiness.')
+    const params = new URLSearchParams()
+    for (const key of keys) params.append('key', key)
+    const controller = new window.AbortController()
+    const { signal } = controller
+    async function load() {
+      try {
+        const response = await appFetch(`/api/eway/readiness?${params}`, { signal })
+        const data = await readResponseJson(response)
+        if (!response.ok) throw new Error(data.error || 'Failed to load E-way readiness.')
+        if (!signal.aborted) setEwayReadiness(Array.isArray(data.invoices) ? data.invoices : [])
+      } catch (error) {
+        if (!signal.aborted) setEwayError(error.message)
+      } finally {
+        if (!signal.aborted) setEwayLoading(false)
       }
-
-      setEwayReadiness(Array.isArray(data.invoices) ? data.invoices : [])
-    } catch (loadError) {
-      setEwayError(loadError.message)
-    } finally {
-      setEwayLoading(false)
     }
-  }
+    load()
+    return () => controller.abort()
+  }, [invoiceHistory, issuedKey])
 
   function clearEwayReadiness() {
     setEwayReadiness([])
     setEwayDistanceOverrides({})
   }
 
-  function setEwayDistance(invoiceKey, value) {
-    const sanitized = String(value || '').replace(/[^\d]/g, '').slice(0, 4)
+  function distanceKey(invoice) {
+    return `${invoice.invoiceKey}:${invoice.distanceRevision}`
+  }
+
+  function setEwayDistance(invoice, value) {
     setEwayDistanceOverrides((current) => ({
       ...current,
-      [invoiceKey]: sanitized,
+      [distanceKey(invoice)]: value,
     }))
   }
 
   function getEwayDistance(invoice) {
-    return ewayDistanceOverrides[invoice.invoiceKey] ?? (invoice.distanceKm ? String(invoice.distanceKm) : '')
+    return ewayDistanceOverrides[distanceKey(invoice)] ?? (invoice.distanceKm ? String(invoice.distanceKm) : '')
   }
 
   function buildEwayJsonUrl(invoice) {
     const params = new URLSearchParams()
-    const distance = getEwayDistance(invoice)
-    if (distance) {
-      params.set('distanceKm', distance)
-    }
+    if (invoice.distanceRevision) params.set('distanceRevision', invoice.distanceRevision)
+    const distance = ewayDistanceOverrides[distanceKey(invoice)]
+    if (distance) params.set('distanceKm', distance)
 
     return `/api/eway/invoices/${encodeURIComponent(invoice.invoiceKey)}/bulk-json?${params.toString()}`
   }
@@ -86,7 +99,7 @@ function useEwayReadiness({
       return { canDownload: false, reason: ewayLoading ? 'Checking readiness' : 'Readiness unavailable', readiness: null, needsDistanceInput: false }
     }
 
-    const distance = Number(getEwayDistance(readiness))
+    const distance = getEwayDistance(readiness)
     if (readiness.blockingReasons?.length) {
       return { canDownload: false, reason: readiness.blockingReasons.join('. '), readiness, needsDistanceInput: false }
     }
@@ -96,8 +109,8 @@ function useEwayReadiness({
     if (unresolved.length) {
       return { canDownload: false, reason: `Missing ${unresolved.join(', ')}`, readiness, needsDistanceInput: false }
     }
-    if (!Number.isFinite(distance) || distance <= 0) {
-      return { canDownload: false, reason: 'Missing distance', readiness, needsDistanceInput }
+    if (!/^\d{1,4}$/.test(distance) || Number(distance) < 1 || Number(distance) > 4000) {
+      return { canDownload: false, reason: 'Enter 1 to 4000 km', readiness, needsDistanceInput }
     }
 
     return { canDownload: true, reason: '', readiness, needsDistanceInput }
@@ -118,9 +131,11 @@ function useEwayReadiness({
             pattern="[0-9]*"
             placeholder="KM"
             value={distanceValue}
-            onChange={(event) => setEwayDistance(readiness.invoiceKey, event.target.value)}
+            aria-invalid={Boolean(distanceValue) && !state.canDownload}
+            title="Enter a whole distance from 1 to 4000 km"
+            onChange={(event) => setEwayDistance(readiness, event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && Number(distanceValue)) {
+              if (event.key === 'Enter' && state.canDownload) {
                 event.preventDefault()
                 downloadEwayJson(readiness, setHistoryError)
               }
@@ -130,7 +145,7 @@ function useEwayReadiness({
             className="text-button"
             type="button"
             onClick={() => downloadEwayJson(readiness, setHistoryError)}
-            disabled={!Number(distanceValue)}
+            disabled={!state.canDownload}
           >
             E-way JSON
           </button>
@@ -160,7 +175,6 @@ function useEwayReadiness({
     ewayLoading,
     getEwayDistance,
     getEwayDownloadState,
-    refreshEwayReadiness,
     renderEwayJsonAction,
     setEwayDistance,
   }

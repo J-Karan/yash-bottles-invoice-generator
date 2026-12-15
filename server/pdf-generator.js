@@ -1,3 +1,4 @@
+import { validationError } from './input-validation.js'
 import fs from 'node:fs/promises'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { formatDate, formatMoney, numberToIndianWords, sanitizeLine } from './invoice-formatting.js'
@@ -293,19 +294,22 @@ async function generatePdfInvoice(invoice, outputPath) {
   await fs.writeFile(outputPath, bytes)
 }
 
-function toWinAnsi(text) {
+function toWinAnsi(text, font) {
   if (text == null) return ''
-  return String(text)
-    .replace(/\u20B9/g, 'Rs.')
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/[\u00A0\u202F]/g, ' ')
-    .replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
+  const value = String(text).normalize('NFC').replace(/\u20B9/g, 'Rs.').replace(/[\u00A0\u202F\t\r\n]/g, ' ')
+  const supported = font.getCharacterSet()
+  for (const char of value) {
+    const code = char.codePointAt(0)
+    if (!supported.includes(code)) {
+      const label = code.toString(16).toUpperCase().padStart(4, '0')
+      throw validationError(`PDF font cannot display U+${label}. Review the invoice text before issuing.`)
+    }
+  }
+  return value
 }
 
 function drawText(page, text, x, y, font, size, color) {
-  page.drawText(toWinAnsi(text), { x, y, font, size, color })
+  page.drawText(toWinAnsi(text, font), { x, y, font, size, color })
 }
 
 function drawBox(page, x, y, width, height) {
@@ -320,13 +324,13 @@ function drawBox(page, x, y, width, height) {
 }
 
 function drawCenteredText(page, text, centerX, y, font, size, color) {
-  const clean = toWinAnsi(text)
+  const clean = toWinAnsi(text, font)
   const width = font.widthOfTextAtSize(clean, size)
   drawText(page, clean, centerX - width / 2, y, font, size, color)
 }
 
 function wrapText(text, maxWidth, font, size) {
-  const source = toWinAnsi(text).trim()
+  const source = toWinAnsi(text, font).trim()
   if (!source) {
     return ['']
   }

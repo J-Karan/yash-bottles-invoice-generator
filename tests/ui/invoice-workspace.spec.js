@@ -109,7 +109,7 @@ const olderInvoice = {
 
 async function mockAuthenticatedApis(page) {
   await page.addInitScript(() => {
-    localStorage.setItem('invoiceAppToken', 'ui-test-token')
+    window.sessionStorage.setItem('invoiceAppToken', 'ui-test-token')
   })
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true } }))
   await page.route('**/api/invoices/001-2026-27', route => route.fulfill({ json: { invoice: {
@@ -124,7 +124,7 @@ async function mockAuthenticatedApis(page) {
       },
     }),
   )
-  await page.route('**/api/eway/readiness', (route) =>
+  await page.route('**/api/eway/readiness*', (route) =>
     route.fulfill({
       json: {
         summary: { total: 1, ready: 1, needsInput: 0 },
@@ -170,6 +170,36 @@ async function clickWorkspaceAction(page, name) {
   await action.click()
 }
 
+test('dirty drafts survive navigation and require confirmation before replacement or reset', async ({ page }) => {
+  await mockAuthenticatedApis(page)
+  await page.goto('/')
+  const vehicle = page.getByLabel('Vehicle number')
+  const warnsOnClose = () => page.evaluate(() =>
+    !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  await expect(vehicle).toBeEnabled()
+  expect(await warnsOnClose()).toBe(false)
+  await vehicle.fill('MH12ZZ9999')
+  expect(await warnsOnClose()).toBe(true)
+  await vehicle.fill('')
+  expect(await warnsOnClose()).toBe(false)
+  await vehicle.fill('MH12ZZ9999')
+  const history = page.getByRole('button', { name: /^(Invoice )?History$/ })
+  await history.click()
+  const edit = page.getByRole('button', { name: 'Edit invoice 001/2026-27' })
+  await edit.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await page.getByRole('button', { name: /^Invoice( Workspace)?$/ }).click()
+  await expect(vehicle).toHaveValue('MH12ZZ9999')
+  await history.click()
+  await edit.click()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByLabel('Number of bags').fill('3')
+  await page.getByRole('button', { name: 'Start new invoice' }).click()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(page.getByLabel('Number of bags')).toHaveValue('3')
+})
+
 test('master loading can recover and logout removes the previous draft', async ({ page }) => {
   await mockAuthenticatedApis(page)
   let fail = true
@@ -185,6 +215,7 @@ test('master loading can recover and logout removes the previous draft', async (
   await page.getByRole('button', { name: 'Retry loading buyers and items' }).click()
   await page.getByLabel('Vehicle number').fill('MH12ZZ9999')
   await clickWorkspaceAction(page, 'Log Out')
+  await page.getByRole('button', { name: 'Discard changes' }).click()
   await page.getByLabel('Username').fill('test-user')
   await page.getByLabel('Password', { exact: true }).fill('test-password')
   await page.getByRole('button', { name: 'Enter Workspace' }).click()
@@ -192,6 +223,7 @@ test('master loading can recover and logout removes the previous draft', async (
 })
 
 test('saving locks inputs and explicit regeneration preserves the saved invoice key', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await mockAuthenticatedApis(page)
   const requests = []
   let release
@@ -210,6 +242,8 @@ test('saving locks inputs and explicit regeneration preserves the saved invoice 
   release()
   await expect(page.getByRole('button', { name: 'Invoice saved', exact: true })).toBeDisabled()
   expect(requests).toHaveLength(1)
+  await expect(page.locator('.success-toast')).toHaveCSS('animation-name', 'none')
+  expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true)
   await page.getByRole('button', { name: 'Edit saved invoice' }).click()
   await page.getByLabel('Number of bags').fill('2')
   await page.getByRole('button', { name: 'Regenerate invoice' }).click()
@@ -222,7 +256,7 @@ test('saving locks inputs and explicit regeneration preserves the saved invoice 
 
 test('admin edits require save or discard before switching records and views', async ({ page }) => {
   await mockAuthenticatedApis(page)
-  await page.addInitScript(() => localStorage.setItem('invoiceAdminToken', 'admin-test'))
+  await page.addInitScript(() => window.sessionStorage.setItem('invoiceAdminToken', 'admin-test'))
   await page.route('**/api/buyers/B001', route => route.fulfill({ json: { buyer: route.request().postDataJSON() } }))
   await page.goto('/')
   await clickWorkspaceAction(page, 'Manage Buyers')
@@ -245,7 +279,7 @@ test('admin edits require save or discard before switching records and views', a
 
 test('expired app session during an admin save returns to workspace login', async ({ page }) => {
   await mockAuthenticatedApis(page)
-  await page.addInitScript(() => localStorage.setItem('invoiceAdminToken', 'admin-test'))
+  await page.addInitScript(() => window.sessionStorage.setItem('invoiceAdminToken', 'admin-test'))
   await page.route('**/api/buyers/B001', route => route.fulfill({ status: 401, json: { error: 'Session expired. Log in again.' } }))
   await page.goto('/')
   await clickWorkspaceAction(page, 'Manage Buyers')
@@ -258,12 +292,17 @@ test('expired app session during an admin save returns to workspace login', asyn
 
 test('history pages and searches the archive through the server', async ({ page }) => {
   await mockAuthenticatedApis(page)
+  const scopes = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/eway/readiness') scopes.push(url.searchParams.getAll('key'))
+  })
   await page.route('**/api/invoices/history?*', route => {
     const url = new URL(route.request().url())
     const offset = Number(url.searchParams.get('offset'))
     const search = url.searchParams.get('search')
     return route.fulfill({ json: {
-      invoices: [{ ...invoice, buyerName: search ? 'Archive match' : offset ? 'Older page' : 'Newest page', canDelete: !offset && !search }],
+      invoices: [{ ...(offset ? olderInvoice : invoice), buyerName: search ? 'Archive match' : offset ? 'Older page' : 'Newest page', canDelete: !offset && !search }],
       pagination: { offset, limit: 50, total: search ? 1 : 351 },
     } })
   })
@@ -272,6 +311,7 @@ test('history pages and searches the archive through the server', async ({ page 
   await expect(page.getByText('Newest page', { exact: true }).filter({ visible: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Next page' }).click()
   await expect(page.getByText('Older page', { exact: true }).filter({ visible: true }).first()).toBeVisible()
+  await expect.poll(() => scopes.at(-1)).toEqual([olderInvoice.invoiceKey])
   await expect(page.getByRole('button', { name: 'Delete invoice 001/2026-27' })).toHaveCount(0)
   await page.getByPlaceholder('Invoice no, buyer, date, vehicle, GSTIN').fill('archive')
   await expect(page.getByText('Showing 1–1 of 1 matching invoices')).toBeVisible()
@@ -390,8 +430,10 @@ test('history, payment, and admin gates remain usable', async ({ page }, testInf
   await expect(page.locator('.history-total-cell').first()).toHaveCSS('white-space', 'nowrap')
   const visibleDistanceInput = page.locator('input[aria-label="Distance KM for 001/2026-27"]:visible')
   await expect(visibleDistanceInput).toBeVisible()
+  await visibleDistanceInput.fill('4001')
+  await expect(page.locator('button:visible', { hasText: 'E-way JSON' })).toBeDisabled()
   await visibleDistanceInput.fill('75')
-  await expect(page.locator('button:visible', { hasText: 'E-way JSON' })).toBeVisible()
+  await expect(page.locator('button:visible', { hasText: 'E-way JSON' })).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('history-tab.png'), fullPage: true })
 
   await expectAnyVisibleText(page, '000/2026-27')

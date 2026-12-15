@@ -21,6 +21,33 @@ describe('safeEqual', () => {
 })
 
 describe('request hardening', () => {
+  it('binds admin access to the parent session and revokes it on app logout', async () => {
+    const { getAdminSessionCount } = await import('./admin-session.js')
+    await withTestServer(async base => {
+      const first = await loginForTest(base)
+      const second = await loginForTest(base)
+      const initial = getAdminSessionCount()
+      const login = await fetch(base + '/api/admin/login', {
+        method: 'POST', headers: { 'X-Invoice-Session': first, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: process.env.ADMIN_PASSWORD }),
+      })
+      assert.equal(login.status, 200)
+      const { token } = await login.json()
+      const check = session => fetch(base + '/api/admin/session', {
+        headers: { 'X-Invoice-Session': session, Authorization: 'Bearer ' + token },
+      })
+      try {
+        assert.equal((await check(second)).status, 401)
+        assert.equal((await check(first)).status, 200)
+        await logoutForTest(base, first)
+        assert.equal(getAdminSessionCount(), initial)
+        assert.equal((await check(second)).status, 401)
+      } finally {
+        await logoutForTest(base, second)
+      }
+    })
+  })
+
   it('returns JSON errors for malformed and oversized JSON bodies', async () => {
     await withTestServer(async (baseUrl) => {
       const malformed = await fetch(`${baseUrl}/api/auth/login`, {
@@ -240,11 +267,11 @@ describe('memory cleanup', () => {
     try {
       Date.now = () => baseNow
       appToken = createAppSession()
-      adminToken = createAdminSession()
+      adminToken = createAdminSession(appToken)
 
       Date.now = () => baseNow + Math.max(appTtlMs, adminTtlMs) + cleanupDelayMs
       freshAppToken = createAppSession()
-      freshAdminToken = createAdminSession()
+      freshAdminToken = createAdminSession(freshAppToken)
 
       assert.equal(getAppSessionCount(), 1)
       assert.equal(getAdminSessionCount(), 1)

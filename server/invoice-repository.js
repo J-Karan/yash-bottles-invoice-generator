@@ -306,6 +306,7 @@ async function readInvoiceHistory(limit = 200, { offset = 0, search = '' } = {})
     invoiceNumber: row.invoice_number,
     invoiceKey: row.invoice_key,
     canDelete: Boolean(row.can_delete),
+    editRevision: row.can_delete ? readInvoiceSnapshot(row.invoice_key).editRevision : undefined,
     invoiceDate: row.invoice_date,
     vehicleNumber: row.vehicle_number,
     quantity: Number(row.quantity || 0),
@@ -324,7 +325,8 @@ async function readInvoiceHistory(limit = 200, { offset = 0, search = '' } = {})
   }))
 }
 
-async function readInvoiceDraft(invoiceKey) {
+// Synchronous so writes can compare the same snapshot inside BEGIN IMMEDIATE.
+export function readInvoiceSnapshot(invoiceKey) {
   const key = normalizeInvoiceKey(invoiceKey)
 
   const invoice = db.prepare(`
@@ -362,6 +364,7 @@ async function readInvoiceDraft(invoiceKey) {
 
   const lines = db.prepare(`
     SELECT
+      id,
       item_code,
       item_description_snapshot,
       hsn_code_snapshot,
@@ -378,6 +381,22 @@ async function readInvoiceDraft(invoiceKey) {
     WHERE invoice_number = ?
     ORDER BY line_index ASC, id ASC
   `).all(invoice.invoice_number)
+
+  // Lines have AUTOINCREMENT ids and are replaced on every save. Even an
+  // identical reissue of a deleted number must invalidate an old confirmation.
+  const editRevision = createHash('sha256').update(JSON.stringify([invoice, lines])).digest('hex')
+  return { invoice, lines, editRevision }
+}
+
+export function requireInvoiceRevision(actual, expected) {
+  if (actual === expected) return
+  const error = new Error('This invoice changed. Reopen it from history before continuing.')
+  error.statusCode = 409
+  throw error
+}
+
+async function readInvoiceDraft(invoiceKey) {
+  const { invoice, lines, editRevision } = readInvoiceSnapshot(invoiceKey)
 
   const buyer = mapBuyerRow(db.prepare(`
     SELECT
@@ -446,7 +465,7 @@ async function readInvoiceDraft(invoiceKey) {
   }
 
   return {
-    editRevision: createHash('sha256').update(JSON.stringify([invoice, lines])).digest('hex'),
+    editRevision,
     invoiceNumber: invoice.invoice_number,
     invoiceKey: invoice.invoice_key,
     invoiceDate: invoice.invoice_date,
@@ -486,44 +505,35 @@ async function readInvoiceDraft(invoiceKey) {
   }
 }
 
-async function deleteInvoiceHistory(invoiceKey) {
+async function deleteInvoiceHistory(invoiceKey, editRevision) {
   const key = normalizeInvoiceKey(invoiceKey)
 
-  const invoice = db.prepare(`
-    SELECT invoice_number, invoice_key, invoice_date
-    FROM invoices
-    WHERE invoice_key = ?
-  `).get(key)
+  let journal
+  const removeInvoice = withTransaction(() => {
+    const { invoice: payload, editRevision: current } = readInvoiceSnapshot(key)
+    const parsed = parseInvoiceNumber(payload.invoice_number)
+    if (!parsed) {
+      const error = new Error('Invoice number format is invalid.')
+      error.statusCode = 400
+      throw error
+    }
 
-  if (!invoice) {
-    const error = new Error('Invoice was not found.')
-    error.statusCode = 404
-    throw error
-  }
+    const latestInvoice = db.prepare(`
+      SELECT invoice_number
+      FROM invoices
+      ORDER BY
+        substr(invoice_number, instr(invoice_number, '/') + 1) DESC,
+        CAST(invoice_number AS INTEGER) DESC
+      LIMIT 1
+    `).get()
+    if (payload.invoice_number !== latestInvoice?.invoice_number) {
+      const error = new Error('To keep numbering gapless, you can delete only the latest invoice.')
+      error.statusCode = 409
+      throw error
+    }
 
-  const parsed = parseInvoiceNumber(invoice.invoice_number)
-  if (!parsed) {
-    const error = new Error('Invoice number format is invalid.')
-    error.statusCode = 400
-    throw error
-  }
-
-  const latestInvoice = db.prepare(`
-    SELECT invoice_number
-    FROM invoices
-    ORDER BY
-      substr(invoice_number, instr(invoice_number, '/') + 1) DESC,
-      CAST(invoice_number AS INTEGER) DESC
-    LIMIT 1
-  `).get()
-  if (invoice.invoice_number !== latestInvoice?.invoice_number) {
-    const error = new Error('To keep numbering gapless, you can delete only the latest invoice.')
-    error.statusCode = 409
-    throw error
-  }
-
-  const journal = prepareDeletion(invoiceArtifactPaths(invoice.invoice_date, invoice.invoice_key))
-  const removeInvoice = withTransaction((payload, invoiceMeta) => {
+    requireInvoiceRevision(current, editRevision)
+    journal = prepareDeletion(invoiceArtifactPaths(payload.invoice_date, key))
     db.prepare('DELETE FROM invoice_lines WHERE invoice_number = ?').run(payload.invoice_number)
     db.prepare('DELETE FROM eway_invoice_distances WHERE invoice_key = ?').run(payload.invoice_key)
     db.prepare('DELETE FROM invoices WHERE invoice_number = ?').run(payload.invoice_number)
@@ -531,13 +541,13 @@ async function deleteInvoiceHistory(invoiceKey) {
       UPDATE invoice_sequences
       SET next_serial = ?
       WHERE financial_year = ?
-    `).run(invoiceMeta.serial, invoiceMeta.financialYear)
+    `).run(parsed.serial, parsed.financialYear)
     publishFiles(journal, db)
   })
   try {
-    removeInvoice(invoice, parsed)
+    removeInvoice()
   } catch (error) {
-    finishPublication(journal, db)
+    if (journal) finishPublication(journal, db)
     throw error
   }
   try {
@@ -546,7 +556,7 @@ async function deleteInvoiceHistory(invoiceKey) {
     console.error('Invoice deleted. Private backup cleanup will be retried.')
   }
 
-  return { deleted: true, invoiceKey: invoice.invoice_key }
+  return { deleted: true, invoiceKey: key }
 }
 
 async function readPaymentSummary() {
@@ -564,8 +574,15 @@ function getPaymentSummary() {
   `).get()
 
   const unpaidCount = Number(summary.unpaid_count || 0)
+  // Line ids change even if a deleted number is immediately reissued.
+  const batch = db.prepare(`
+    SELECT i.invoice_key, MAX(l.id) AS last_line
+    FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_number = i.invoice_number
+    WHERE i.is_paid = 0 GROUP BY i.invoice_key ORDER BY i.invoice_key
+  `).all()
 
   return {
+    batchRevision: createHash('sha256').update(JSON.stringify([invoiceServiceFee, batch])).digest('hex'),
     totalInvoices: Number(summary.total_count || 0),
     paidInvoices: Number(summary.paid_count || 0),
     unpaidInvoices: unpaidCount,
@@ -575,43 +592,26 @@ function getPaymentSummary() {
   }
 }
 
-async function markUnpaidInvoicesPaid(password) {
+async function markUnpaidInvoicesPaid(password, batchRevision) {
   if (!safeEqual(password, paymentPassword)) {
     const error = new Error('Incorrect payment password.')
     error.statusCode = 401
     throw error
   }
 
-  const unpaid = db.prepare(`
-    SELECT invoice_number
-    FROM invoices
-    WHERE is_paid = 0
-    ORDER BY created_at ASC, invoice_number ASC
-  `).all()
-
-  if (unpaid.length) {
-    const now = new Date().toISOString()
-    const unpaidNumbers = unpaid.map((row) => row.invoice_number)
-    const placeholders = unpaidNumbers.map(() => '?').join(',')
-    const markPaid = withTransaction(() => {
-      db.prepare(`
-        UPDATE invoices
-        SET
-          is_paid = 1,
-          paid_at = ?,
-          paid_amount = ?,
-          payment_batch_note = ?
-        WHERE invoice_number IN (${placeholders})
-      `).run(now, invoiceServiceFee, 'Marked paid from invoice history.', ...unpaidNumbers)
-    })
-
-    markPaid()
-  }
-
-  return {
-    markedCount: unpaid.length,
-    summary: getPaymentSummary(),
-  }
+  const markPaid = withTransaction(() => {
+    if (batchRevision !== getPaymentSummary().batchRevision) {
+      const error = new Error('The unpaid invoices or fee changed. Review the refreshed amount and confirm again.')
+      error.statusCode = 409
+      throw error
+    }
+    const result = db.prepare(`
+      UPDATE invoices SET is_paid = 1, paid_at = ?, paid_amount = ?, payment_batch_note = ?
+      WHERE is_paid = 0
+    `).run(new Date().toISOString(), invoiceServiceFee, 'Marked paid from invoice history.')
+    return { markedCount: result.changes, summary: getPaymentSummary() }
+  })
+  return markPaid()
 }
 
 function createBuyer(input) {
@@ -835,6 +835,8 @@ function deleteItem(itemCode) {
 }
 
 export {
+  withTransaction,
+  parseInvoiceNumber,
   initRepository,
   resolveShipToSelection,
   buildShipToOptions,

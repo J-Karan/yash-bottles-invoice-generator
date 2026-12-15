@@ -15,7 +15,6 @@ export function InvoiceHistory({
   markingPaid,
   onDownloadProtectedFile,
   onOpenPaymentModal,
-  onRefreshEwayReadiness,
   onRefreshHistory,
   onRenderEwayJsonAction,
   paymentError,
@@ -27,6 +26,68 @@ export function InvoiceHistory({
   pagination = { offset: 0, limit: 50, total: 0 },
   onPageChange,
 }) {
+  function renderActions(invoice) {
+    return (
+      <div className={`history-downloads ${deletableInvoiceKeys?.has(invoice.invoiceKey) ? '' : 'history-downloads-no-delete'}`}>
+        <button
+          className="text-button history-action-preview"
+          type="button"
+          aria-label={`Preview invoice ${invoice.invoiceNumber}`}
+          title={`Preview invoice ${invoice.invoiceNumber}`}
+          onClick={() => onOpenPreview(invoice)}
+          disabled={historyActionBusyKey === invoice.invoiceKey || previewLoading === invoice.invoiceKey}
+        >
+          {(previewLoading === invoice.invoiceKey || (previewLoading === true && historyActionBusyKey === invoice.invoiceKey)) ? 'Loading...' : 'Preview'}
+        </button>
+        <button
+          className="text-button history-action-edit"
+          type="button"
+          aria-label={`Edit invoice ${invoice.invoiceNumber}`}
+          title={`Edit invoice ${invoice.invoiceNumber}`}
+          onClick={() => loadInvoiceForEdit(invoice)}
+          disabled={historyActionBusyKey === invoice.invoiceKey}
+        >
+          {historyActionBusyKey === invoice.invoiceKey ? 'Opening...' : 'Edit'}
+        </button>
+        {deletableInvoiceKeys?.has(invoice.invoiceKey) ? (
+          <button
+            className="text-button history-action-delete"
+            type="button"
+            aria-label={`Delete invoice ${invoice.invoiceNumber}`}
+            title={`Delete invoice ${invoice.invoiceNumber}`}
+            onClick={() => handleDeleteInvoice(invoice)}
+            disabled={historyActionBusyKey === invoice.invoiceKey}
+          >
+            {historyActionBusyKey === invoice.invoiceKey ? 'Deleting...' : 'Delete'}
+          </button>
+        ) : null}
+        {invoice.excelAvailable ? (
+          <button
+            className="text-button history-action-file history-action-excel"
+            type="button"
+            onClick={() => onDownloadProtectedFile(invoice.files.excel, `${invoice.invoiceKey}.xlsx`)}
+          >
+            Excel
+          </button>
+        ) : (
+          <span className="history-file-missing history-action-excel">Excel missing</span>
+        )}
+        {invoice.pdfAvailable ? (
+          <button
+            className="text-button history-action-file history-action-pdf"
+            type="button"
+            onClick={() => onDownloadProtectedFile(invoice.files.pdf, `${invoice.invoiceKey}.pdf`)}
+          >
+            PDF
+          </button>
+        ) : (
+          <span className="history-file-missing history-action-pdf">PDF missing</span>
+        )}
+        {onRenderEwayJsonAction(invoice)}
+      </div>
+    )
+  }
+
   return (
     <section className="panel history-panel">
       <div className="panel-header panel-header-row">
@@ -46,10 +107,7 @@ export function InvoiceHistory({
           <button
             className="secondary-button"
             type="button"
-            onClick={() => {
-              onRefreshHistory({ offset: pagination?.offset || 0, search: historySearch })
-              onRefreshEwayReadiness()
-            }}
+            onClick={() => onRefreshHistory({ offset: pagination?.offset || 0, search: historySearch })}
             disabled={historyLoading || ewayLoading}
           >
             {historyLoading ? 'Refreshing...' : 'Refresh history'}
@@ -144,63 +202,7 @@ export function InvoiceHistory({
                       {invoice.paidAt ? <small>{formatDisplayDateTime(invoice.paidAt)}</small> : null}
                     </td>
                     <td>
-                      <div className={`history-downloads ${deletableInvoiceKeys?.has(invoice.invoiceKey) ? '' : 'history-downloads-no-delete'}`}>
-                        <button
-                          className="text-button history-action-preview"
-                          type="button"
-                          aria-label={`Preview invoice ${invoice.invoiceNumber}`}
-                          title={`Preview invoice ${invoice.invoiceNumber}`}
-                          onClick={() => onOpenPreview(invoice)}
-                          disabled={historyActionBusyKey === invoice.invoiceKey || previewLoading === invoice.invoiceKey}
-                        >
-                          {(previewLoading === invoice.invoiceKey || (previewLoading === true && historyActionBusyKey === invoice.invoiceKey)) ? 'Loading...' : 'Preview'}
-                        </button>
-                        <button
-                          className="text-button history-action-edit"
-                          type="button"
-                          aria-label={`Edit invoice ${invoice.invoiceNumber}`}
-                          title={`Edit invoice ${invoice.invoiceNumber}`}
-                          onClick={() => loadInvoiceForEdit(invoice)}
-                          disabled={historyActionBusyKey === invoice.invoiceKey}
-                        >
-                          {historyActionBusyKey === invoice.invoiceKey ? 'Opening...' : 'Edit'}
-                        </button>
-                        {deletableInvoiceKeys?.has(invoice.invoiceKey) ? (
-                          <button
-                            className="text-button history-action-delete"
-                            type="button"
-                            aria-label={`Delete invoice ${invoice.invoiceNumber}`}
-                            title={`Delete invoice ${invoice.invoiceNumber}`}
-                            onClick={() => handleDeleteInvoice(invoice)}
-                            disabled={historyActionBusyKey === invoice.invoiceKey}
-                          >
-                            {historyActionBusyKey === invoice.invoiceKey ? 'Deleting...' : 'Delete'}
-                          </button>
-                        ) : null}
-                        {invoice.excelAvailable ? (
-                          <button
-                            className="text-button history-action-file history-action-excel"
-                            type="button"
-                            onClick={() => onDownloadProtectedFile(invoice.files.excel, `${invoice.invoiceKey}.xlsx`)}
-                          >
-                            Excel
-                          </button>
-                        ) : (
-                          <span className="history-file-missing history-action-excel">Excel missing</span>
-                        )}
-                        {invoice.pdfAvailable ? (
-                          <button
-                            className="text-button history-action-file history-action-pdf"
-                            type="button"
-                            onClick={() => onDownloadProtectedFile(invoice.files.pdf, `${invoice.invoiceKey}.pdf`)}
-                          >
-                            PDF
-                          </button>
-                        ) : (
-                          <span className="history-file-missing history-action-pdf">PDF missing</span>
-                        )}
-                        {onRenderEwayJsonAction(invoice)}
-                      </div>
+                      {renderActions(invoice)}
                     </td>
                   </tr>
                 ))}
@@ -247,63 +249,7 @@ export function InvoiceHistory({
                   </div>
                 </dl>
 
-                <div className={`history-downloads ${deletableInvoiceKeys?.has(invoice.invoiceKey) ? '' : 'history-downloads-no-delete'}`}>
-                  <button
-                    className="text-button history-action-preview"
-                    type="button"
-                    aria-label={`Preview invoice ${invoice.invoiceNumber}`}
-                    title={`Preview invoice ${invoice.invoiceNumber}`}
-                    onClick={() => onOpenPreview(invoice)}
-                    disabled={historyActionBusyKey === invoice.invoiceKey || previewLoading === invoice.invoiceKey}
-                  >
-                    {(previewLoading === invoice.invoiceKey || (previewLoading === true && historyActionBusyKey === invoice.invoiceKey)) ? 'Loading...' : 'Preview'}
-                  </button>
-                  <button
-                    className="text-button history-action-edit"
-                    type="button"
-                    aria-label={`Edit invoice ${invoice.invoiceNumber}`}
-                    title={`Edit invoice ${invoice.invoiceNumber}`}
-                    onClick={() => loadInvoiceForEdit(invoice)}
-                    disabled={historyActionBusyKey === invoice.invoiceKey}
-                  >
-                    {historyActionBusyKey === invoice.invoiceKey ? 'Opening...' : 'Edit'}
-                  </button>
-                  {deletableInvoiceKeys?.has(invoice.invoiceKey) ? (
-                    <button
-                      className="text-button history-action-delete"
-                      type="button"
-                      aria-label={`Delete invoice ${invoice.invoiceNumber}`}
-                      title={`Delete invoice ${invoice.invoiceNumber}`}
-                      onClick={() => handleDeleteInvoice(invoice)}
-                      disabled={historyActionBusyKey === invoice.invoiceKey}
-                    >
-                      {historyActionBusyKey === invoice.invoiceKey ? 'Deleting...' : 'Delete'}
-                    </button>
-                  ) : null}
-                  {invoice.excelAvailable ? (
-                    <button
-                      className="text-button history-action-file history-action-excel"
-                      type="button"
-                      onClick={() => onDownloadProtectedFile(invoice.files.excel, `${invoice.invoiceKey}.xlsx`)}
-                    >
-                      Excel
-                    </button>
-                  ) : (
-                    <span className="history-file-missing history-action-excel">Excel missing</span>
-                  )}
-                  {invoice.pdfAvailable ? (
-                    <button
-                      className="text-button history-action-file history-action-pdf"
-                      type="button"
-                      onClick={() => onDownloadProtectedFile(invoice.files.pdf, `${invoice.invoiceKey}.pdf`)}
-                    >
-                      PDF
-                    </button>
-                  ) : (
-                    <span className="history-file-missing history-action-pdf">PDF missing</span>
-                  )}
-                  {onRenderEwayJsonAction(invoice)}
-                </div>
+                {renderActions(invoice)}
               </article>
             ))}
           </div>

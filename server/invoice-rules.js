@@ -1,3 +1,6 @@
+import { gstComponent } from '../src/invoice-money.js'
+import { normalizeNonNegativeAmount, normalizePositiveInteger } from './input-validation.js'
+
 const maxBagsPerLine = 100000
 
 function deriveFinancialYearSuffix(invoiceDate) {
@@ -56,11 +59,11 @@ function buildInvoiceLines(lineItemsInput, items, offset = 0) {
       throw new Error(`Bags cannot exceed ${maxBagsPerLine} for line ${offset + index + 1}.`)
     }
 
-    const bottlesPerBag = Number(item.Bottles_Per_Bag)
+    const bottlesPerBag = normalizePositiveInteger(item.Bottles_Per_Bag, 'Bottles per bag')
     const quantity = bags * bottlesPerBag
-    const grossRate = Number(item.Gross_Rate)
-    const nonTaxableRate = Number(item.Non_Taxable_Rate)
-    if (Number.isFinite(grossRate) && Number.isFinite(nonTaxableRate) && nonTaxableRate > grossRate) {
+    const grossRate = normalizeNonNegativeAmount(item.Gross_Rate, 'Gross rate')
+    const nonTaxableRate = normalizeNonNegativeAmount(item.Non_Taxable_Rate, 'Non-taxable rate')
+    if (nonTaxableRate > grossRate) {
       throw new Error(`Non-taxable rate cannot be greater than gross rate for line ${offset + index + 1}.`)
     }
 
@@ -89,8 +92,8 @@ function calculateInvoiceTotals(lines) {
   const amount = roundCurrency(lines.reduce((sum, line) => sum + line.amount, 0))
   const nonTaxableValue = roundCurrency(lines.reduce((sum, line) => sum + line.nonTaxableValue, 0))
   const taxableValue = roundCurrency(lines.reduce((sum, line) => sum + line.taxableValue, 0))
-  const cgst = roundCurrency(taxableValue * 0.09)
-  const sgst = roundCurrency(taxableValue * 0.09)
+  const cgst = gstComponent(taxableValue)
+  const sgst = cgst
   const taxableAfterGst = roundCurrency(taxableValue + cgst + sgst)
   const total = roundCurrency(nonTaxableValue + taxableAfterGst)
 

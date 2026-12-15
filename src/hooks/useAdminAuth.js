@@ -54,7 +54,7 @@ function useAdminAuth({
   }
 
   function clearAdminSession() {
-    localStorage.removeItem('invoiceAdminToken')
+    window.sessionStorage.removeItem('invoiceAdminToken')
     setAdminToken('')
     setAuthError('Admin session ended. Log in again.')
   }
@@ -77,7 +77,7 @@ function useAdminAuth({
         throw new Error(data.error || 'Failed to log in.')
       }
 
-      localStorage.setItem('invoiceAdminToken', data.token)
+      window.sessionStorage.setItem('invoiceAdminToken', data.token)
       setAdminToken(data.token)
       setAdminPasswordInput('')
       setShowAdminPassword(false)
@@ -99,7 +99,7 @@ function useAdminAuth({
     } catch {
       // Ignore logout failures and clear the local session.
     } finally {
-      localStorage.removeItem('invoiceAdminToken')
+      window.sessionStorage.removeItem('invoiceAdminToken')
       setAdminToken('')
       setAuthError('')
       setShowAdminPassword(false)
@@ -108,7 +108,7 @@ function useAdminAuth({
   }
 
   function clearAdminToken() {
-    localStorage.removeItem('invoiceAdminToken')
+    window.sessionStorage.removeItem('invoiceAdminToken')
     setAdminToken('')
     setAdminPasswordInput('')
     setShowAdminPassword(false)

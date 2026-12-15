@@ -5,7 +5,15 @@ const cleanupIntervalMs = 1000 * 60 * 15
 const adminSessions = new Map()
 let lastCleanupAt = 0
 
-function createAdminSession() {
+function invalidateAdminForApp(appToken) {
+  for (const [token, session] of adminSessions) {
+    if (session.appToken === appToken) adminSessions.delete(token)
+  }
+}
+
+function createAdminSession(appToken) {
+  if (!appToken) throw new Error('App session required')
+  invalidateAdminForApp(appToken)
   pruneExpiredAdminSessions()
   if (adminSessions.size >= 5000) {
     let count = 0
@@ -16,7 +24,7 @@ function createAdminSession() {
     }
   }
   const token = crypto.randomBytes(24).toString('hex')
-  adminSessions.set(token, Date.now() + sessionTtlMs)
+  adminSessions.set(token, { appToken, expiry: Date.now() + sessionTtlMs })
   return token
 }
 
@@ -41,14 +49,14 @@ function requireAdmin(req, res, next) {
     return
   }
 
-  const expiry = adminSessions.get(token)
-  if (!expiry || expiry < Date.now()) {
-    adminSessions.delete(token)
+  const session = adminSessions.get(token)
+  if (!session || session.appToken !== req.appSessionToken || session.expiry <= Date.now()) {
+    if (session?.expiry <= Date.now()) adminSessions.delete(token)
     res.status(401).json({ error: 'Admin session is invalid or expired.' })
     return
   }
 
-  adminSessions.set(token, Date.now() + sessionTtlMs)
+  session.expiry = Date.now() + sessionTtlMs
   next()
 }
 
@@ -57,7 +65,7 @@ function pruneExpiredAdminSessions(now = Date.now()) {
     return
   }
 
-  for (const [token, expiry] of adminSessions.entries()) {
+  for (const [token, { expiry }] of adminSessions.entries()) {
     if (expiry < now) {
       adminSessions.delete(token)
     }
@@ -73,6 +81,7 @@ export {
   createAdminSession,
   extractBearerToken,
   getAdminSessionCount,
+  invalidateAdminForApp,
   invalidateAdminSession,
   pruneExpiredAdminSessions,
   requireAdmin,

@@ -1,3 +1,4 @@
+import { acquireRuntimeLock } from './runtime-lock.js'
 import fs from 'fs/promises'
 import path from 'path'
 import { DatabaseSync } from 'node:sqlite'
@@ -27,29 +28,34 @@ import {
   defaultBuyerShipToOptions,
   defaultEwayAmbiguousBuyerCodes,
   defaultEwayBuyerDistances,
-  defaultEwayInvoiceDistances,
 } from './seed-data.js'
 import { repairArchivedExcel } from './repair-excel.js'
 import { generateExcelInvoice } from './excel-generator.js'
 import {
   buildInvoiceFileTargets,
   deleteGeneratedFile,
-  deleteInvoiceArtifacts,
+  invoiceArtifactPaths,
   deleteInvoiceArtifactsLegacyFullMonth,
   deleteInvoiceArtifactsLegacyNumericMonth,
   fileExists,
 } from './invoice-artifacts.js'
 import { generatePdfInvoice } from './pdf-generator.js'
-import { initEwayRepository } from './eway-core.js'
+import { initEwayRepository, unsupportedBillingState } from './eway-core.js'
+import { invoiceReview } from '../src/invoice-money.js'
+import { createHash } from 'node:crypto'
 import { withInvoiceMutation } from './invoice-mutations.js'
-import { preparePublication, publishFiles, finishPublication, recoverPublications } from './invoice-publication.js'
+import { prepareDeletion, preparePublication, publishFiles, finishPublication, recoverPublications } from './invoice-publication.js'
 import {
   initRepository,
+  withTransaction,
+  parseInvoiceNumber,
   resolveShipToSelection,
   readBuyers,
   readItems,
   readInvoiceHistory,
   readInvoiceDraft,
+  readInvoiceSnapshot,
+  requireInvoiceRevision,
   deleteInvoiceHistory as deleteInvoiceHistoryFromRepository,
   readPaymentSummary,
   markUnpaidInvoicesPaid as markUnpaidInvoicesPaidInRepository,
@@ -79,9 +85,10 @@ async function readCsv(filePath) {
 }
 
 async function initializeDatabase() {
+  await fs.mkdir(dataDir, { recursive: true })
+  acquireRuntimeLock(dataDir)
   await fs.mkdir(generatedExcelDir, { recursive: true })
   await fs.mkdir(generatedPdfDir, { recursive: true })
-  await fs.mkdir(dataDir, { recursive: true })
 
   db = new DatabaseSync(dbPath)
   initRepository(db)
@@ -162,6 +169,8 @@ async function initializeDatabase() {
       taxable_value REAL NOT NULL,
       FOREIGN KEY (invoice_number) REFERENCES invoices(invoice_number) ON DELETE CASCADE
     );
+
+    CREATE INDEX IF NOT EXISTS invoice_lines_by_invoice ON invoice_lines(invoice_number, line_index);
 
     CREATE TABLE IF NOT EXISTS app_settings (
       setting_key TEXT PRIMARY KEY,
@@ -390,6 +399,9 @@ async function seedDatabaseFromCsv() {
 }
 
 function seedOperationalDefaults() {
+  const seedKey = 'operational_defaults_seed_v1'
+  if (db.prepare('SELECT 1 FROM app_settings WHERE setting_key = ?').get(seedKey)) return
+
   const insertShipTo = db.prepare(`
     INSERT OR IGNORE INTO buyer_ship_to_options (
       buyer_code,
@@ -397,28 +409,14 @@ function seedOperationalDefaults() {
       label,
       ship_to_name,
       ship_to_address
-    ) VALUES (?, ?, ?, ?, ?)
+  ) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM buyers WHERE buyer_code = ?)
   `)
 
-  defaultBuyerShipToOptions.forEach((option) => {
-    insertShipTo.run(
-      option.buyerCode,
-      option.optionId,
-      option.label,
-      option.shipToName,
-      option.shipToAddress,
-    )
-  })
-
   const seedDefaults = withTransaction(() => {
-    const insertInvoiceDistance = db.prepare(`
-      INSERT OR IGNORE INTO eway_invoice_distances (invoice_key, distance_km)
-      VALUES (?, ?)
-    `)
-    defaultEwayInvoiceDistances.forEach(([invoiceKey, distanceKm]) => {
-      insertInvoiceDistance.run(invoiceKey, distanceKm)
-    })
-
+    for (const option of defaultBuyerShipToOptions) {
+      insertShipTo.run(option.buyerCode, option.optionId, option.label,
+        option.shipToName, option.shipToAddress, option.buyerCode)
+    }
     const insertBuyerDistance = db.prepare(`
       INSERT OR IGNORE INTO eway_buyer_distances (buyer_code, distance_km)
       VALUES (?, ?)
@@ -434,19 +432,9 @@ function seedOperationalDefaults() {
     defaultEwayAmbiguousBuyerCodes.forEach((buyerCode) => {
       insertAmbiguousBuyer.run(buyerCode)
     })
+    db.prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)').run(seedKey, 'seeded')
   })
   seedDefaults()
-
-  const seedKey = 'operational_defaults_seed_v1'
-  const existing = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?').get(seedKey)
-  if (existing) {
-    return
-  }
-
-  db.prepare(`
-    INSERT INTO app_settings (setting_key, setting_value, updated_at)
-    VALUES (?, ?, CURRENT_TIMESTAMP)
-  `).run(seedKey, 'seeded')
 }
 
 async function normalizeInvoiceNumberingByFinancialYear() {
@@ -487,6 +475,7 @@ async function normalizeInvoiceNumberingByFinancialYear() {
     })
   })
 
+  const journals = []
   const applyMigration = withTransaction((changes) => {
     changes.forEach((change) => {
       db.prepare('UPDATE invoice_lines SET invoice_number = ? WHERE invoice_number = ?')
@@ -508,24 +497,33 @@ async function normalizeInvoiceNumberingByFinancialYear() {
     })
 
     rebuildInvoiceSequences()
+    for (const journal of journals) publishFiles(journal, db)
+    db.prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+      .run(migrationKey, String(changes.length))
   })
 
-  db.exec('PRAGMA foreign_keys = OFF')
+  // Generate from original snapshots before renaming anything. A swap can reuse
+  // another invoice's old path, so only retire paths outside the final set.
   try {
+    const destinations = new Set()
+    const oldPaths = []
+    for (const change of renamePlan) {
+      const invoice = buildInvoiceArtifactPayload(change.oldInvoiceNumber)
+      invoice.invoiceNumber = change.newInvoiceNumber
+      invoice.invoiceKey = change.newInvoiceKey
+      const targets = buildInvoiceFileTargets(invoice.invoiceDate, invoice.invoiceKey)
+      for (const target of Object.values(targets)) destinations.add(target.absolutePath)
+      oldPaths.push(...invoiceArtifactPaths(change.oldInvoiceDate, change.oldInvoiceKey))
+      journals.push(await stageInvoiceFiles(invoice, targets))
+    }
+    const obsolete = oldPaths.filter(file => !destinations.has(file))
+    if (obsolete.length) journals.push(prepareDeletion(obsolete))
+    db.exec('PRAGMA foreign_keys = OFF')
     applyMigration(renamePlan)
   } finally {
     db.exec('PRAGMA foreign_keys = ON')
+    for (const journal of journals) finishPublication(journal, db)
   }
-
-  for (const change of renamePlan) {
-    await regenerateInvoiceArtifacts(change.newInvoiceNumber, change.newInvoiceKey)
-    await deleteInvoiceArtifacts(change.oldInvoiceDate, change.oldInvoiceKey)
-  }
-
-  db.prepare(`
-    INSERT INTO app_settings (setting_key, setting_value, updated_at)
-    VALUES (?, ?, CURRENT_TIMESTAMP)
-  `).run(migrationKey, String(renamePlan.length))
 }
 
 async function normalizeGeneratedFileLayout() {
@@ -831,12 +829,12 @@ async function regenerateInvoiceArtifacts(invoiceNumber, invoiceKey) {
   const invoice = buildInvoiceArtifactPayload(invoiceNumber)
   const targets = buildInvoiceFileTargets(invoice.invoiceDate, invoiceKey)
 
-  await Promise.all([
-    fs.mkdir(targets.excel.directoryPath, { recursive: true }),
-    fs.mkdir(targets.pdf.directoryPath, { recursive: true }),
-  ])
-  await generateExcelInvoice(invoice, targets.excel.absolutePath)
-  await generatePdfInvoice(invoice, targets.pdf.absolutePath)
+  const publication = await stageInvoiceFiles(invoice, targets)
+  try {
+    withTransaction(() => publishFiles(publication, db))()
+  } finally {
+    finishPublication(publication, db)
+  }
 }
 
 // Database operations are imported from './invoice-repository.js'
@@ -863,11 +861,7 @@ async function buildInvoicePayload(input) {
   const vehicleNumber = normalizeVehicleNumber(input.vehicleNumber)
   const invoiceDate = normalizeInvoiceDate(input.invoiceDate || getBusinessDateString())
   const draft = input.editInvoiceKey ? await readInvoiceDraft(normalizeInvoiceKey(input.editInvoiceKey)) : null
-  if (draft && input.editRevision && draft.editRevision !== input.editRevision) {
-    const error = new Error('This invoice changed. Reopen it from history before saving.')
-    error.statusCode = 409
-    throw error
-  }
+  if (draft) requireInvoiceRevision(draft.editRevision, input.editRevision)
   const invoiceNumber = draft?.invoiceNumber || await previewNextInvoiceNumber(invoiceDate)
   const invoiceKey = invoiceNumber.replace('/', '-')
   if (draft) assertEditedInvoiceDateMatchesInvoiceNumber(invoiceNumber, invoiceDate)
@@ -906,11 +900,22 @@ async function buildInvoicePayload(input) {
     return buildInvoiceLines([line], items, index)[0]
   })
   const totals = unchanged ? draft.savedTotals : calculateInvoiceTotals(lines)
+  const billing = sameBuyer ? draft.buyerSnapshot : buyer
+  if ((!sameBuyer || !unchanged) && unsupportedBillingState(billing.GSTIN)) {
+    throw new Error('This billing state requires IGST review. Only local CGST and SGST invoices are supported.')
+  }
+  if (input.review !== undefined && input.review !== invoiceReview(billing, shipToSelection, lines, totals)) {
+    const error = new Error('Invoice details changed. Review the refreshed items, HSN codes, prices, address and totals before saving again.')
+    error.statusCode = 409
+    error.details = { refreshMasters: true }
+    throw error
+  }
 
   return {
     invoiceNumber,
     invoiceKey,
     editInvoiceKey: input.editInvoiceKey || '',
+    editRevision: draft?.editRevision,
     invoiceDate,
     vehicleNumber,
     ...totals,
@@ -995,11 +1000,20 @@ async function saveInvoiceHistory(invoice, beforeCommit) {
 
   const persistInvoice = withTransaction((payload) => {
     const existingInvoice = db.prepare(`
-      SELECT invoice_key, is_paid, paid_at, paid_amount, payment_batch_note, created_at
+      SELECT invoice_key, is_paid, paid_at, paid_amount, payment_batch_note, created_at,
+             buyer_code, ship_to_name_snapshot, ship_to_address_snapshot
       FROM invoices
       WHERE invoice_number = ?
     `).get(payload.invoiceNumber)
     reserveInvoiceNumberForNewPayload(payload, existingInvoice)
+    if (payload.editInvoiceKey) {
+      requireInvoiceRevision(readInvoiceSnapshot(payload.invoiceKey).editRevision, payload.editRevision)
+    }
+    if (!existingInvoice || existingInvoice.buyer_code !== payload.buyer.Buyer_Code ||
+        existingInvoice.ship_to_name_snapshot !== payload.buyer.Ship_To_Name ||
+        existingInvoice.ship_to_address_snapshot !== payload.buyer.Ship_To_Address) {
+      db.prepare('DELETE FROM eway_invoice_distances WHERE invoice_key = ?').run(payload.invoiceKey)
+    }
 
     db.prepare(`
       INSERT INTO invoices (
@@ -1118,10 +1132,12 @@ async function saveInvoiceHistory(invoice, beforeCommit) {
       payload.buyer.Address_Line1 || '', payload.buyer.Address_Line2 || '',
       payload.buyer.Address_Line3 || '', payload.buyer.City_State_Pin || '', payload.invoiceNumber,
     )
-    beforeCommit?.()
+    const revision = readInvoiceSnapshot(payload.invoiceKey).editRevision
+    beforeCommit?.(revision)
+    return revision
   })
 
-  persistInvoice(invoice)
+  invoice.editRevision = persistInvoice(invoice)
   return invoice
 }
 
@@ -1129,50 +1145,77 @@ async function generateAndSaveInvoice(input) {
   return withInvoiceMutation(() => generateAndSaveInvoiceLocked(input))
 }
 
-async function deleteInvoiceHistory(invoiceKey) {
+async function deleteInvoiceHistory(invoiceKey, editRevision) {
   const normalizedKey = normalizeInvoiceKey(invoiceKey)
   return withInvoiceMutation(async () => {
     await dbReady
     recoverPublications(db)
-    return deleteInvoiceHistoryFromRepository(normalizedKey)
+    return deleteInvoiceHistoryFromRepository(normalizedKey, editRevision)
   })
 }
 
-async function markUnpaidInvoicesPaid(password) {
+async function markUnpaidInvoicesPaid(password, batchRevision) {
   return withInvoiceMutation(async () => {
     await dbReady
-    return markUnpaidInvoicesPaidInRepository(password)
+    return markUnpaidInvoicesPaidInRepository(password, batchRevision)
   })
+}
+
+function creationRequest(input) {
+  if (input.editInvoiceKey || input.requestId === undefined) return null
+  if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{8,100}$/.test(input.requestId)) {
+    throw new Error('Invalid invoice request ID.')
+  }
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    input.buyerCode, input.shipToOptionId, input.invoiceDate, input.vehicleNumber, input.review,
+    input.lineItems?.map(line => [line.itemCode, line.bags]),
+  ])).digest('hex')
+  return { key: 'issue:' + input.requestId, fingerprint }
+}
+
+function replayCreation(request) {
+  const row = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?').get(request.key)
+  if (!row) return null
+  const receipt = JSON.parse(row.setting_value)
+  const existing = db.prepare('SELECT invoice_key FROM invoices WHERE invoice_number = ?').get(receipt.number)
+  if (request.fingerprint !== receipt.fingerprint || !existing ||
+      readInvoiceSnapshot(existing.invoice_key).editRevision !== receipt.revision) {
+    const error = new Error('This request already issued an invoice. Check history before starting a new invoice.')
+    error.statusCode = 409
+    throw error
+  }
+  const invoice = buildInvoiceArtifactPayload(receipt.number)
+  invoice.editRevision = receipt.revision
+  invoice.shipToOptionId = receipt.shipToOptionId
+  return invoiceResult(invoice, buildInvoiceFileTargets(invoice.invoiceDate, invoice.invoiceKey))
 }
 
 async function generateAndSaveInvoiceLocked(input) {
   await dbReady
   recoverPublications(db)
+  const request = creationRequest(input)
+  const replay = request && replayCreation(request)
+  if (replay) return replay
   const invoicePayload = await buildInvoicePayload(input)
   const fileTargets = buildInvoiceFileTargets(invoicePayload.invoiceDate, invoicePayload.invoiceKey)
-  const temporaryTargets = buildTemporaryInvoiceFileTargets(fileTargets)
   const editInvoiceKey = invoicePayload.editInvoiceKey
   const previous = editInvoiceKey
     ? db.prepare('SELECT invoice_date FROM invoices WHERE invoice_key = ?').get(editInvoiceKey) : null
   const oldTargets = previous ? buildInvoiceFileTargets(previous.invoice_date, invoicePayload.invoiceKey) : null
-  let publication
-
+  const publication = await stageInvoiceFiles(invoicePayload, fileTargets, oldTargets)
   try {
-    await Promise.all([
-      fs.mkdir(fileTargets.excel.directoryPath, { recursive: true }),
-      fs.mkdir(fileTargets.pdf.directoryPath, { recursive: true }),
-    ])
-
-    await generateExcelInvoice(invoicePayload, temporaryTargets.excel)
-    await generatePdfInvoice(invoicePayload, temporaryTargets.pdf)
-    publication = preparePublication(fileTargets, temporaryTargets, oldTargets)
-    await saveInvoiceHistory(invoicePayload, () => publishFiles(publication, db))
+    await saveInvoiceHistory(invoicePayload, revision => {
+      // Keep a small receipt, including after deletion, so retries never reuse a number.
+      if (request) {
+        const receipt = { fingerprint: request.fingerprint, number: invoicePayload.invoiceNumber,
+          shipToOptionId: invoicePayload.shipToOptionId, revision }
+        db.prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+          .run(request.key, JSON.stringify(receipt))
+      }
+      publishFiles(publication, db)
+    })
   } catch (error) {
-    if (publication) finishPublication(publication, db)
-    await Promise.all([
-      removeTemporaryFile(temporaryTargets.excel),
-      removeTemporaryFile(temporaryTargets.pdf),
-    ])
+    finishPublication(publication, db)
     throw error
   }
   try {
@@ -1183,12 +1226,36 @@ async function generateAndSaveInvoiceLocked(input) {
     console.error('Invoice saved; publication cleanup will be retried.')
   }
 
+  return invoiceResult(invoicePayload, fileTargets)
+}
+
+function invoiceResult(invoicePayload, fileTargets) {
   return {
     invoice: invoicePayload,
     files: {
       excel: `/downloads/excel/${fileTargets.excel.relativeUrlPath}`,
       pdf: `/downloads/pdf/${fileTargets.pdf.relativeUrlPath}`,
     },
+  }
+}
+
+async function stageInvoiceFiles(invoicePayload, fileTargets, oldTargets) {
+  const temporaryTargets = buildTemporaryInvoiceFileTargets(fileTargets)
+  try {
+    await Promise.all([
+      fs.mkdir(fileTargets.excel.directoryPath, { recursive: true }),
+      fs.mkdir(fileTargets.pdf.directoryPath, { recursive: true }),
+    ])
+
+    await generateExcelInvoice(invoicePayload, temporaryTargets.excel)
+    await generatePdfInvoice(invoicePayload, temporaryTargets.pdf)
+    return preparePublication(fileTargets, temporaryTargets, oldTargets)
+  } catch (error) {
+    await Promise.all([
+      removeTemporaryFile(temporaryTargets.excel),
+      removeTemporaryFile(temporaryTargets.pdf),
+    ])
+    throw error
   }
 }
 
@@ -1209,39 +1276,6 @@ async function removeTemporaryFile(filePath) {
     }
   }
 }
-
-// Ship-to resolving options are imported from './invoice-repository.js'
-
-
-function withTransaction(callback) {
-  return (...args) => {
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = callback(...args)
-      db.exec('COMMIT')
-      return result
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
-  }
-}
-
-function parseInvoiceNumber(invoiceNumber) {
-  const match = String(invoiceNumber || '').match(/^(\d+)\/(\d{4}-\d{2})$/)
-  if (!match) {
-    return null
-  }
-
-  return {
-    serial: Number(match[1]),
-    financialYear: match[2],
-  }
-}
-
-// Mappers and normalizers are imported from './invoice-repository.js'
-
-
 
 export {
   dbReady,

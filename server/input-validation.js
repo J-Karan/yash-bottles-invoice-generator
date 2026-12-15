@@ -3,7 +3,12 @@ import { sanitizeLine } from './invoice-formatting.js'
 
 const codePattern = /^[A-Z0-9_-]+$/
 const gstinPattern = /^[0-9A-Z]{15}$/
-const hsnPattern = /^\d{4,8}$/
+export const minimumHsnDigits = Number(process.env.EWAY_MIN_HSN_DIGITS || 4)
+if (![4, 6].includes(minimumHsnDigits)) throw new Error('EWAY_MIN_HSN_DIGITS must be 4 or 6')
+
+export function validHsn(code) {
+  return code.length >= minimumHsnDigits && /^(?!0+$)(?:\d{4}|\d{6}|\d{8})$/.test(code)
+}
 const invoiceKeyPattern = /^\d{1,6}-\d{4}-\d{2}$/
 const vehicleCharsetPattern = /^[A-Z0-9-]+$/
 
@@ -62,8 +67,8 @@ function normalizeHsnCode(value, label = 'HSN code') {
     maxLength: 8,
   })
 
-  if (normalized && !hsnPattern.test(normalized)) {
-    throw validationError(`${label} must contain 4 to 8 digits.`)
+  if (normalized && !validHsn(normalized)) {
+    throw validationError(`${label} must be a nonzero code with ${minimumHsnDigits === 6 ? '6 or 8' : '4, 6 or 8'} digits.`)
   }
 
   return normalized

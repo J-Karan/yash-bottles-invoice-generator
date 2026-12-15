@@ -1930,6 +1930,12 @@
   padding: 4px 8px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .success-toast {
+    animation: none;
+  }
+}
+
 @keyframes toast-enter {
   from {
     opacity: 0;

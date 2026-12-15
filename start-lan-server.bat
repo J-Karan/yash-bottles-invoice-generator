@@ -3,13 +3,15 @@ setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 
 if "%PORT%"=="" set "PORT=5000"
-if "%HOST%"=="" set "HOST=0.0.0.0"
+set "SCHEME=http"
+if defined TLS_CERT_FILE if defined TLS_KEY_FILE set "SCHEME=https"
+if not defined HOST if "%SCHEME%"=="https" set "HOST=0.0.0.0"
+if not defined HOST set "HOST=127.0.0.1"
 if "%KEEP_AWAKE%"=="" set "KEEP_AWAKE=1"
-set "KEEP_AWAKE_PID_FILE=%TEMP%\lan-server-keep-awake.pid"
-set "KEEP_AWAKE_SCRIPT=%TEMP%\lan-server-keep-awake.ps1"
+set "HELPER_ID=%RANDOM%-%RANDOM%"
+set "KEEP_AWAKE_PID_FILE=%TEMP%\lan-server-keep-awake-%HELPER_ID%.pid"
+set "KEEP_AWAKE_SCRIPT=%TEMP%\lan-server-keep-awake-%HELPER_ID%.ps1"
 set "KEEP_AWAKE_HELPER_PID="
-
-call :stop_keep_awake >nul 2>&1
 
 call :prepare_port
 if errorlevel 1 goto :fail
@@ -49,11 +51,10 @@ if "%LAN_IP%"=="" (
 :ip_done
 
 echo [3/3] Starting server...
-echo Local URL: http://localhost:%PORT%
-if not "%LAN_IP%"=="" (
-  echo Wi-Fi URL: http://%LAN_IP%:%PORT%
+if "%HOST%"=="0.0.0.0" (
+  if defined LAN_IP echo Wi-Fi URL: %SCHEME%://%LAN_IP%:%PORT%
 ) else (
-  echo Wi-Fi URL: Unable to auto-detect. Run "ipconfig" and use your IPv4 address.
+  echo Server URL: %SCHEME%://%HOST%:%PORT%
 )
 echo Keep this window open while testing.
 echo Press Ctrl+C to stop the server.
@@ -156,9 +157,6 @@ for /l %%N in (1,1,10) do (
 exit /b 0
 
 :stop_keep_awake
-if not defined KEEP_AWAKE_HELPER_PID (
-  if exist "%KEEP_AWAKE_PID_FILE%" set /p "KEEP_AWAKE_HELPER_PID="<"%KEEP_AWAKE_PID_FILE%"
-)
 
 if defined KEEP_AWAKE_HELPER_PID (
   taskkill /PID !KEEP_AWAKE_HELPER_PID! /T /F >nul 2>&1
@@ -170,52 +168,13 @@ if exist "%KEEP_AWAKE_SCRIPT%" del /f /q "%KEEP_AWAKE_SCRIPT%" >nul 2>&1
 exit /b 0
 
 :prepare_port
-set "APP_RUNNING="
-for /f "delims=" %%I in ('powershell -NoProfile -Command "try { $r = Invoke-RestMethod -Uri ('http://localhost:' + $env:PORT + '/api/health') -TimeoutSec 2; if($r.ok -eq $true -and $r.storage -eq 'sqlite'){ 'YES' } } catch {}"') do set "APP_RUNNING=%%I"
-
-set "PORT_PIDS= "
 for /f "tokens=5" %%P in ('netstat -ano -p tcp ^| findstr /R /C:":%PORT% .*LISTENING"') do (
-  echo "!PORT_PIDS!" | findstr /C:" %%P " >nul || set "PORT_PIDS=!PORT_PIDS!%%P "
-)
-
-if not "!PORT_PIDS!"==" " (
-  if /I "!APP_RUNNING!"=="YES" (
-    echo Existing invoice server detected on port %PORT%. Restarting...
-    for %%P in (!PORT_PIDS!) do (
-      taskkill /PID %%P /F >nul 2>&1
-    )
-    timeout /t 1 >nul
-  ) else (
-    echo Port %PORT% is in use by unrelated process ^(PID !PORT_PIDS!^).
-    echo Selecting an alternate free port...
-    call :find_free_port
-    if errorlevel 1 goto :fail
-  )
-)
-
-set "PORT_BUSY="
-for /f "tokens=5" %%P in ('netstat -ano -p tcp ^| findstr /R /C:":%PORT% .*LISTENING"') do (
-  set "PORT_BUSY=%%P"
-  goto :port_busy_found
-)
-:port_busy_found
-
-if defined PORT_BUSY (
-  if /I "!APP_RUNNING!"=="YES" (
-    echo Invoice server is already running on port %PORT%. Reusing existing instance.
-    exit /b 0
-  )
-
-  echo Could not free port %PORT%. It is still used by PID !PORT_BUSY!.
-  echo Trying a fallback port...
+  echo Port %PORT% is in use. Leaving its owner running.
   call :find_free_port
-  if errorlevel 1 (
-    echo Could not find a free fallback port.
-    exit /b 1
-  )
+  if errorlevel 1 exit /b 1
   echo Using fallback port !PORT!.
+  exit /b 0
 )
-
 exit /b 0
 
 :find_free_port

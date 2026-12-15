@@ -13,6 +13,7 @@ import { SuccessToast } from './components/SuccessToast.jsx'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher.jsx'
 import { useAdminAuth } from './hooks/useAdminAuth.js'
 import { useEwayReadiness } from './hooks/useEwayReadiness.jsx'
+import { invoiceReview } from './invoice-money.js'
 import {
   buildShipToOptions,
   computeDeletableInvoiceKeys,
@@ -45,7 +46,8 @@ function App() {
   const [activeView, setActiveView] = useState('invoice')
   const [buyers, setBuyers] = useState([])
   const [items, setItems] = useState([])
-  const [form, setForm] = useState(createInitialInvoiceForm())
+  const [form, setForm] = useState(createInitialInvoiceForm)
+  const [invoiceBaseline, setInvoiceBaseline] = useState(form)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -76,7 +78,7 @@ function App() {
   const [paymentStatus, setPaymentStatus] = useState('')
   const [paymentError, setPaymentError] = useState('')
   const [markingPaid, setMarkingPaid] = useState(false)
-  const [paymentModalOpen, setPaymentModalOpen] = useState(false)
+  const [paymentReview, setPaymentReview] = useState(null)
   const [paymentPasswordInput, setPaymentPasswordInput] = useState('')
   const [pendingDelete, setPendingDelete] = useState(null)
   const [mastersError, setMastersError] = useState('')
@@ -107,7 +109,7 @@ function App() {
   const pendingAction = useRef(null)
   const buyerDirty = Object.keys(emptyBuyerForm).some(key => String(buyerForm[key] ?? '') !== String(buyerBaseline[key] ?? ''))
   const itemDirty = Object.keys(emptyItemForm).some(key => String(itemForm[key] ?? '') !== String(itemBaseline[key] ?? ''))
-  const workspaceBusy = submitting || savingBuyer || savingItem || markingPaid
+  const workspaceBusy = submitting || savingBuyer || savingItem || markingPaid || Boolean(historyActionBusyKey)
   const mastersReady = !mastersError && !mastersRefreshing && buyers.length > 0 && items.length > 0
   const {
     adminFetch,
@@ -141,10 +143,11 @@ function App() {
     ewayLoading,
     getEwayDistance,
     getEwayDownloadState,
-    refreshEwayReadiness,
     renderEwayJsonAction,
     setEwayDistance,
   } = useEwayReadiness({
+    invoiceHistory,
+    issuedKey: result?.invoice.invoiceKey,
     appFetch,
     downloadProtectedFile,
     readResponseJson,
@@ -172,11 +175,15 @@ function App() {
     return () => window.clearTimeout(historyTimer.current)
   }, [historySearch, activeView, appToken])
 
-  const isInvoiceDraftDirty = useMemo(() => {
-    if (editingInvoice) return true
-    if (form.buyerCode || form.vehicleNumber) return true
-    return form.lineItems?.some(line => line.itemCode || line.bags > 0 || line.grossRate > 0)
-  }, [form, editingInvoice])
+  const isInvoiceDraftDirty = useMemo(
+    () => !result && JSON.stringify(form) !== JSON.stringify(invoiceBaseline),
+    [form, invoiceBaseline, result],
+  )
+
+  function replaceInvoiceForm(next) {
+    setForm(next)
+    setInvoiceBaseline(next)
+  }
 
   useEffect(() => {
     if (!buyerDirty && !itemDirty && !isInvoiceDraftDirty) return undefined
@@ -190,7 +197,7 @@ function App() {
       return
     }
 
-    setPaymentModalOpen(false)
+    setPaymentReview(null)
     setPaymentPasswordInput('')
     setPaymentError('')
     setPaymentStatus('')
@@ -285,7 +292,7 @@ function App() {
       }
 
       try {
-        await Promise.all([refreshMasters(), refreshHistory(), refreshEwayReadiness()])
+        await Promise.all([refreshMasters(), refreshHistory()])
       } catch (loadErr) {
         console.error('Failed to load initial masters/history:', loadErr)
       }
@@ -318,7 +325,7 @@ function App() {
         throw new Error(data.error || 'Login failed.')
       }
 
-      localStorage.setItem('invoiceAppToken', data.token)
+      window.sessionStorage.setItem('invoiceAppToken', data.token)
       setAppToken(data.token)
       setLoginPassword('')
       setShowLoginPassword(false)
@@ -344,8 +351,8 @@ function App() {
   function clearAppSession() {
     sessionEpoch.current += 1
     historyRequest.current += 1
-    localStorage.removeItem('invoiceAppToken')
-    localStorage.removeItem('invoiceAdminToken')
+    window.sessionStorage.removeItem('invoiceAppToken')
+    window.sessionStorage.removeItem('invoiceAdminToken')
     setAppToken('')
     clearAdminToken()
     setBuyers([])
@@ -356,11 +363,11 @@ function App() {
     setEditingInvoice(null)
     setLoginPassword('')
     setLoading(false)
-    setForm(createInitialInvoiceForm())
+    replaceInvoiceForm(createInitialInvoiceForm())
     setActiveView('invoice')
     setPreviewInvoice(null)
     setPreviewExpanded(false)
-    setPaymentModalOpen(false)
+    setPaymentReview(null)
     setPaymentPasswordInput('')
     setPendingDelete(null)
     setPendingNavigation(null)
@@ -465,7 +472,10 @@ function App() {
 
       setBuyers(data.buyers)
       setItems(data.items)
-      setForm((current) => current.lineItems.some(line => Number.isInteger(line.savedLineIndex)) ? current : syncInvoiceForm(current, data.buyers, data.items))
+      const sync = current => current.lineItems.some(line => Number.isInteger(line.savedLineIndex))
+        ? current : syncInvoiceForm(current, data.buyers, data.items)
+      setForm(sync)
+      setInvoiceBaseline(sync)
       setError('')
       setMastersError('')
     } catch (loadError) {
@@ -495,6 +505,7 @@ function App() {
       setInvoiceHistory(Array.isArray(data.invoices) ? data.invoices : [])
       setPaymentSummary(data.paymentSummary || defaultPaymentSummary)
       setHistoryPage(data.pagination || { offset: 0, limit: 50, total: data.invoices?.length || 0 })
+      return data.paymentSummary
     } catch (loadError) {
       if (request === historyRequest.current) setHistoryError(loadError.message)
     } finally {
@@ -507,11 +518,11 @@ function App() {
     setResult(null)
     setError('')
     setPreviewExpanded(false)
-    setForm(syncInvoiceForm(createInitialInvoiceForm(), buyers, items))
+    replaceInvoiceForm(syncInvoiceForm(createInitialInvoiceForm(), buyers, items))
   }
 
   function openPaymentModal() {
-    setPaymentModalOpen(true)
+    setPaymentReview(paymentSummary)
     setPaymentPasswordInput('')
     setPaymentError('')
   }
@@ -521,7 +532,7 @@ function App() {
       return
     }
 
-    setPaymentModalOpen(false)
+    setPaymentReview(null)
     setPaymentPasswordInput('')
     setPaymentError('')
   }
@@ -542,10 +553,16 @@ function App() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ password: paymentPasswordInput }),
+        body: JSON.stringify({ password: paymentPasswordInput, batchRevision: paymentReview.batchRevision }),
       })
       const data = await readResponseJson(response)
       if (!response.ok) {
+        if (response.status === 409) {
+          setPaymentPasswordInput('')
+          const current = await refreshHistory({ offset: historyPage?.offset || 0 })
+          if (current?.unpaidInvoices) setPaymentReview(current)
+          else closePaymentModal(true)
+        }
         throw new Error(data.error || 'Failed to mark invoices paid.')
       }
 
@@ -576,12 +593,14 @@ function App() {
         },
         body: JSON.stringify({
           ...form,
+          review: invoiceReview(selectedBuyer, selectedShipToOption, computedLines, computedTotals),
           editInvoiceKey: editingInvoice?.invoiceKey || '',
           editRevision: editingInvoice?.editRevision,
         }),
       })
       const data = await readResponseJson(response)
       if (!response.ok) {
+        if (data.details?.refreshMasters) await refreshMasters()
         throw new Error(data.error || 'Failed to generate invoice.')
       }
       setEditingInvoice({ invoiceKey: data.invoice.invoiceKey, invoiceNumber: data.invoice.invoiceNumber })
@@ -600,7 +619,6 @@ function App() {
         visible: true,
       })
       await refreshHistory({ offset: isEditingInvoice ? (historyPage?.offset || 0) : 0 })
-      await refreshEwayReadiness()
     } catch (submitError) {
       setError(submitError.message)
     } finally {
@@ -645,7 +663,7 @@ function App() {
       setEditingInvoice(draft)
       setResult(null)
       setError('')
-      setForm({
+      replaceInvoiceForm({
         buyerCode: draft.buyerCode, shipToOptionId: draft.shipToOptionId,
         vehicleNumber: draft.vehicleNumber, invoiceDate: draft.invoiceDate,
         lineItems: draft.lineItems.map((line, savedLineIndex) => ({
@@ -679,6 +697,8 @@ function App() {
     try {
       const response = await appFetch(`/api/invoices/${encodeURIComponent(invoice.invoiceKey)}`, {
         method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ editRevision: invoice.editRevision }),
       })
       const data = await readResponseJson(response)
       if (!response.ok) {
@@ -696,7 +716,6 @@ function App() {
         ? Math.max(0, historyPage.offset - 50)
         : (historyPage?.offset || 0)
       await refreshHistory({ offset: safeDeleteOffset })
-      await refreshEwayReadiness()
       setPendingDelete(null)
       setSuccessToast({
         message: `Invoice ${invoice.invoiceNumber} deleted`,
@@ -771,7 +790,8 @@ function App() {
 
   function requestNavigation(action, kind = activeView) {
     if (workspaceBusy) return
-    const dirty = kind === 'buyers' ? buyerDirty : kind === 'items' ? itemDirty : false
+    const dirty = (kind === 'buyers' && buyerDirty) || (kind === 'items' && itemDirty)
+      || (kind === 'discardInvoice' && isInvoiceDraftDirty)
     if (dirty) {
       pendingAction.current = action
       setPendingNavigation(kind)
@@ -1108,7 +1128,7 @@ function App() {
         busy={workspaceBusy}
         adminToken={adminToken}
         onAdminLogout={() => requestNavigation(handleAdminLogout)}
-        onAppLogout={() => requestNavigation(handleAppLogout)}
+        onAppLogout={() => requestNavigation(() => requestNavigation(handleAppLogout, 'discardInvoice'))}
       />
 
       {mastersError || (!buyers.length || !items.length) ? (
@@ -1135,13 +1155,13 @@ function App() {
             {editingInvoice ? (
               <div className="downloads">
                 <p>
-                  {result ? 'Saved invoice' : 'Unsaved changes to invoice'} <strong>{editingInvoice.invoiceNumber}</strong>.
+                  {result ? 'Saved invoice' : isInvoiceDraftDirty ? 'Unsaved changes to invoice' : 'Editing invoice'} <strong>{editingInvoice.invoiceNumber}</strong>.
                 </p>
                 <div className="download-actions">
                   {result ? <button className="secondary-button" type="button" disabled={Boolean(historyActionBusyKey)} onClick={() => loadInvoiceForEdit(result.invoice)}>
                     Edit saved invoice
                   </button> : null}
-                  <button className="secondary-button" type="button" disabled={submitting} onClick={resetInvoiceWorkspace}>
+                  <button className="secondary-button" type="button" disabled={submitting} onClick={() => requestNavigation(resetInvoiceWorkspace, 'discardInvoice')}>
                     Start new invoice
                   </button>
                 </div>
@@ -1474,11 +1494,10 @@ function App() {
                         placeholder="Enter KM"
                         value={getEwayDistance(generatedEwayState.readiness)}
                         onChange={(event) =>
-                          setEwayDistance(generatedEwayState.readiness.invoiceKey, event.target.value)
+                          setEwayDistance(generatedEwayState.readiness, event.target.value)
                         }
                         onKeyDown={(event) => {
-                          const val = getEwayDistance(generatedEwayState.readiness)
-                          if (event.key === 'Enter' && Number(val)) {
+                          if (event.key === 'Enter' && generatedEwayState.canDownload) {
                             event.preventDefault()
                             downloadEwayJson(generatedEwayState.readiness, setError)
                           }
@@ -1487,7 +1506,7 @@ function App() {
                       <button
                         type="button"
                         onClick={() => downloadEwayJson(generatedEwayState.readiness, setError)}
-                        disabled={!Number(getEwayDistance(generatedEwayState.readiness))}
+                        disabled={!generatedEwayState.canDownload}
                       >
                         Download E-way JSON
                       </button>
@@ -1522,17 +1541,17 @@ function App() {
           ewayError={ewayError}
           ewayLoading={ewayLoading}
           filteredInvoiceHistory={filteredInvoiceHistory}
-          handleDeleteInvoice={handleDeleteInvoice}
+          handleDeleteInvoice={invoice => requestNavigation(() => handleDeleteInvoice(invoice),
+            editingInvoice?.invoiceKey === invoice.invoiceKey ? 'discardInvoice' : 'history')}
           historyActionBusyKey={historyActionBusyKey}
           historyError={historyError}
           historyLoading={historyLoading}
           historySearch={historySearch}
           invoiceHistory={invoiceHistory}
-          loadInvoiceForEdit={loadInvoiceForEdit}
+          loadInvoiceForEdit={invoice => requestNavigation(() => loadInvoiceForEdit(invoice), 'discardInvoice')}
           markingPaid={markingPaid}
           onDownloadProtectedFile={(url, filename) => downloadProtectedFile(url, filename, setHistoryError)}
           onOpenPaymentModal={openPaymentModal}
-          onRefreshEwayReadiness={refreshEwayReadiness}
           onRefreshHistory={refreshHistory}
           onRenderEwayJsonAction={renderEwayJsonAction}
           paymentError={paymentError}
@@ -1545,9 +1564,9 @@ function App() {
           previewLoading={previewLoadingKey}
         />
       ) : null}
-      {activeView === 'history' && paymentModalOpen ? (
+      {activeView === 'history' && paymentReview ? (
         <PaymentModal
-          paymentSummary={paymentSummary}
+          paymentSummary={paymentReview}
           paymentPasswordInput={paymentPasswordInput}
           setPaymentPasswordInput={setPaymentPasswordInput}
           paymentError={paymentError}
@@ -1569,9 +1588,9 @@ function App() {
       ) : null}
       {pendingNavigation ? <UnsavedChangesModal
         busy={savingBuyer || savingItem}
-        error={pendingNavigation === 'buyers' ? buyerError : itemError}
+        error={pendingNavigation === 'buyers' ? buyerError : pendingNavigation === 'items' ? itemError : ''}
         onCancel={() => { setPendingNavigation(null); pendingAction.current = null }}
-        onDiscard={() => finishNavigation(true)} onSave={saveBeforeNavigation}
+        onDiscard={() => finishNavigation(true)} onSave={pendingNavigation === 'discardInvoice' ? null : saveBeforeNavigation}
       /> : null}
 
       {(activeView === 'buyers' || activeView === 'items') && !adminToken ? (

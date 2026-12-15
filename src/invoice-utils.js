@@ -1,3 +1,5 @@
+import { gstComponent } from './invoice-money.js'
+
 const maxLineItems = 8
 
 const defaultPaymentSummary = {
@@ -51,6 +53,7 @@ function createLineItem(itemCode = '', bags = '1') {
 
 function createInitialInvoiceForm(defaultBuyerCode = '', defaultItemCode = '') {
   return {
+    requestId: generateClientId(),
     buyerCode: defaultBuyerCode,
     shipToOptionId: 'bill_to',
     vehicleNumber: '',
@@ -233,11 +236,11 @@ function formatDisplayDateTime(value) {
 }
 
 function getStoredAdminToken() {
-  return localStorage.getItem('invoiceAdminToken') || ''
+  return window.sessionStorage.getItem('invoiceAdminToken') || ''
 }
 
 function getStoredAppToken() {
-  return localStorage.getItem('invoiceAppToken') || ''
+  return window.sessionStorage.getItem('invoiceAppToken') || ''
 }
 
 function roundCurrency(value) {
@@ -282,8 +285,8 @@ function calculateInvoiceDetails(lineItems, items, draft) {
   const quantity = computedLines.reduce((sum, line) => sum + line.quantity, 0)
   const taxableValue = roundCurrency(computedLines.reduce((sum, line) => sum + line.taxableValue, 0))
   const nonTaxableValue = roundCurrency(computedLines.reduce((sum, line) => sum + line.nonTaxableValue, 0))
-  const cgst = roundCurrency(taxableValue * 0.09)
-  const sgst = roundCurrency(taxableValue * 0.09)
+  const cgst = gstComponent(taxableValue)
+  const sgst = cgst
   const total = roundCurrency(nonTaxableValue + roundCurrency(taxableValue + cgst + sgst))
 
   return {

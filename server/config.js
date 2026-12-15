@@ -36,7 +36,15 @@ const itemsPath = resolvePath([
 ])
 
 const port = Number(process.env.PORT || 5000)
-const host = process.env.HOST || '0.0.0.0'
+const host = process.env.HOST || '127.0.0.1'
+const tlsCertFile = process.env.TLS_CERT_FILE
+const tlsKeyFile = process.env.TLS_KEY_FILE
+if (Boolean(tlsCertFile) !== Boolean(tlsKeyFile)) {
+  throw new Error('Set TLS_CERT_FILE and TLS_KEY_FILE together.')
+}
+if (!tlsCertFile && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+  throw new Error('Network listeners require TLS_CERT_FILE and TLS_KEY_FILE.')
+}
 const appUsername = String(process.env.APP_USERNAME || 'jkaran').trim()
 const appPassword = requiredSecret('APP_PASSWORD')
 const adminPassword = requiredSecret('ADMIN_PASSWORD')
@@ -78,6 +86,8 @@ export {
   itemsPath,
   port,
   host,
+  tlsCertFile,
+  tlsKeyFile,
   appUsername,
   appPassword,
   adminPassword,

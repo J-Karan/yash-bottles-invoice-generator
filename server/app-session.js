@@ -1,3 +1,4 @@
+import { invalidateAdminForApp } from './admin-session.js'
 import { appPassword, appUsername } from './config.js'
 import { safeEqual } from './secret-utils.js'
 import crypto from 'crypto'
@@ -14,7 +15,7 @@ function createAppSession() {
     const toEvict = appSessions.size - 4000
     for (const k of appSessions.keys()) {
       if (count++ >= toEvict) break
-      appSessions.delete(k)
+      invalidateAppSession(k)
     }
   }
   const token = crypto.randomBytes(32).toString('hex')
@@ -37,7 +38,7 @@ function invalidateAppSession(token) {
   if (!token) {
     return
   }
-  appSessions.delete(token)
+  if (appSessions.delete(token)) invalidateAdminForApp(token)
 }
 
 function requireAppSession(req, res, next) {
@@ -50,12 +51,13 @@ function requireAppSession(req, res, next) {
 
   const expiry = appSessions.get(token)
   if (!expiry || expiry < Date.now()) {
-    appSessions.delete(token)
+    invalidateAppSession(token)
     res.status(401).json({ error: 'Session expired. Log in again.' })
     return
   }
 
   appSessions.set(token, Date.now() + sessionTtlMs)
+  req.appSessionToken = token
   next()
 }
 
@@ -66,7 +68,7 @@ function pruneExpiredAppSessions(now = Date.now()) {
 
   for (const [token, expiry] of appSessions.entries()) {
     if (expiry < now) {
-      appSessions.delete(token)
+      invalidateAppSession(token)
     }
   }
   lastCleanupAt = now

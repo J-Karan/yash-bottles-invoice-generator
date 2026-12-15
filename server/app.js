@@ -81,7 +81,8 @@ app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '32kb', strict: tru
 app.use(handleJsonBodyError)
 
 function securityHeaders(req, res, next) {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https'
+  const isHttps = req.secure
+  if (req.path.startsWith('/api/') || req.path.startsWith('/downloads/')) res.set('Cache-Control', 'no-store')
   if (isHttps) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
   }
@@ -178,13 +179,8 @@ app.post('/api/admin/login', adminLoginLimiter, async (req, res) => {
       return
     }
 
-    const previousAdminToken = extractBearerToken(req)
-    if (previousAdminToken) {
-      invalidateAdminSession(previousAdminToken)
-    }
-
     adminLoginLimiter.reset(req)
-    const token = createAdminSession()
+    const token = createAdminSession(req.appSessionToken)
     res.json({ token })
   } catch (error) {
     sendErrorResponse(res, error)
@@ -301,7 +297,7 @@ app.delete('/api/invoices/:invoiceKey', async (req, res) => {
   try {
     await dbReady
     const invoiceKey = normalizeInvoiceKey(req.params.invoiceKey)
-    const result = await deleteInvoiceHistory(invoiceKey)
+    const result = await deleteInvoiceHistory(invoiceKey, req.body?.editRevision)
     res.json(result)
   } catch (error) {
     sendErrorResponse(res, error)
@@ -311,7 +307,7 @@ app.delete('/api/invoices/:invoiceKey', async (req, res) => {
 app.post('/api/invoices/mark-paid', paymentLimiter, async (req, res) => {
   try {
     await dbReady
-    const result = await markUnpaidInvoicesPaid(req.body?.password)
+    const result = await markUnpaidInvoicesPaid(req.body?.password, req.body?.batchRevision)
     paymentLimiter.reset(req)
     res.json(result)
   } catch (error) {
@@ -319,10 +315,11 @@ app.post('/api/invoices/mark-paid', paymentLimiter, async (req, res) => {
   }
 })
 
-app.get('/api/eway/readiness', async (_req, res) => {
+app.get('/api/eway/readiness', async (req, res) => {
   try {
     await dbReady
-    res.json(readEwayReadiness())
+    const keys = req.query.key
+    res.json(readEwayReadiness(typeof keys === 'string' ? [keys] : keys))
   } catch (error) {
     sendErrorResponse(res, error)
   }
@@ -332,18 +329,9 @@ app.get('/api/eway/invoices/:invoiceKey/bulk-json', async (req, res) => {
   try {
     await dbReady
     const invoiceKey = normalizeInvoiceKey(req.params.invoiceKey)
-    let distanceKm = undefined
-    if (req.query?.distanceKm !== undefined && req.query?.distanceKm !== '') {
-      const parsedDist = Number(req.query.distanceKm)
-      if (!Number.isFinite(parsedDist) || parsedDist < 1 || parsedDist > 4000) {
-        res.status(400).json({ error: 'Distance must be between 1 and 4000 km.' })
-        return
-      }
-      distanceKm = Math.round(parsedDist)
-    }
-
     const payload = buildEwayBulkJson(invoiceKey, {
-      distanceKm,
+      distanceKm: req.query.distanceKm || undefined,
+      distanceRevision: req.query.distanceRevision,
     })
     const filename = `${sanitizeHeaderFilenameBase(invoiceKey, 'invoice')}-eway.json`
 
@@ -390,6 +378,9 @@ app.delete('/api/items/:itemCode', requireAdmin, async (req, res) => {
 app.post('/api/invoices/generate', async (req, res) => {
   try {
     await dbReady
+    if (typeof req.body?.review !== 'string' || (!req.body.editInvoiceKey && !req.body.requestId)) {
+      return res.status(409).json({ error: 'Refresh the workspace and review this invoice before saving.' })
+    }
     res.json(await generateAndSaveInvoice(req.body))
   } catch (error) {
     sendErrorResponse(res, error, 400)

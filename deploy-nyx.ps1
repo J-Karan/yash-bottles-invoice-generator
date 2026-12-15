@@ -34,27 +34,25 @@ service_name="ewb-invoice"
 
 buyers_csv="$repo/data/masters/Buyers_Master.csv"
 items_csv="$repo/data/masters/Items_Master.csv"
-db_file="$repo/data/invoice-app.sqlite"
-
-test -f "$buyers_csv"
-test -f "$items_csv"
-mkdir -p "$backup"
-chmod 700 "$backup"
-cp -p "$buyers_csv" "$backup/"
-cp -p "$items_csv" "$backup/"
-
-if [ -f "$db_file" ]; then
-  sqlite3 "$db_file" ".backup '$backup/invoice-app.sqlite'"
-  echo "SQLite database safely backed up to: $backup/invoice-app.sqlite"
-fi
-if [ -d "$repo/generated" ]; then
-  tar -czf "$backup/generated.tar.gz" -C "$repo" generated
-fi
-
 cd "$repo"
 test -z "$(git status --porcelain)"
 git fetch origin main
 test "$(git rev-parse FETCH_HEAD)" = "$1"
+previous_umask=$(umask)
+umask 077
+mkdir -p "$backup_root"
+tools=$(mktemp -d)
+git archive "$1" scripts/backup.mjs server/runtime-lock.js package.json | tar -x -C "$tools"
+
+# The running release may predate the writer lock. Pause it for the entire snapshot.
+sudo systemctl is-active --quiet "$service_name"
+sudo systemctl stop "$service_name"
+trap 'sudo systemctl start "$service_name"' EXIT
+node "$tools/scripts/backup.mjs" "$repo" "$backup"
+test -f "$backup/COMPLETE"
+sudo systemctl start "$service_name"
+trap - EXIT
+umask "$previous_umask"
 git checkout main
 git merge --ff-only "$1"
 test "$(git rev-parse HEAD)" = "$1"
@@ -78,7 +76,7 @@ sudo systemctl is-active --quiet "$service_name"
 curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:5000/api/health
 
 echo "Deployed $(git rev-parse --short HEAD)"
-echo "CSV backup: $backup"
+echo "Offline backup: $backup"
 '@
 
 $remoteDeploy | ssh -o BatchMode=yes nyx "tr -d '\r' | bash -s -- $release"

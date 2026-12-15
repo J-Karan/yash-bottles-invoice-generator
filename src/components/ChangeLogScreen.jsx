@@ -1,5 +1,16 @@
 const changeLogEntries = [
   {
+    version: '0.3.21',
+    title: 'Invoice review, safer retries and faster history',
+    changes: [
+      'If prices, product details, HSN codes or buyer details change while you are preparing an invoice, review the refreshed details before saving.',
+      'Retrying a save after a lost connection recovers the issued invoice. Vehicle-only edits keep the original prices and tax amounts.',
+      'History checks E-way readiness for the current page. Unsaved drafts stay open when you switch tabs, and you get a warning before discarding changes.',
+      'PDFs spell out large crore amounts correctly. If a character cannot be printed, saving stops before a number is issued.',
+      'Sign in again after updating. Logins are now kept in the current browser tab.',
+    ],
+  },
+  {
     version: '0.3.20',
     title: 'E-way bill bulk upload totals',
     changes: [

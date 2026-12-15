@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs'
 import { templatePath } from './config.js'
 import { formatDate, sanitizeLine } from './invoice-formatting.js'
 import { calculateInvoiceTotals, roundCurrency } from './invoice-rules.js'
+import { gstComponent } from '../src/invoice-money.js'
 
 async function generateExcelInvoice(invoice, outputPath) {
   const workbook = new ExcelJS.Workbook()
@@ -105,8 +106,8 @@ export function excelSummaryCells(totals, computedTotals) {
     ['H21', 'ROUND(SUM(H13:H20),2)', totals.nonTaxableValue, computedTotals.nonTaxableValue],
     ['J21', 'ROUND(SUM(J13:J20),2)', totals.taxableValue, computedTotals.taxableValue],
     ['J23', 'J21', totals.taxableValue, totals.taxableValue],
-    ['J24', 'ROUND(J23*0.09,2)', totals.cgst, roundCurrency(totals.taxableValue * 0.09)],
-    ['J25', 'ROUND(J23*0.09,2)', totals.sgst, roundCurrency(totals.taxableValue * 0.09)],
+    ['J24', 'ROUND(J23*0.09,2)', totals.cgst, gstComponent(totals.taxableValue)],
+    ['J25', 'ROUND(J23*0.09,2)', totals.sgst, gstComponent(totals.taxableValue)],
     ['J26', 'ROUND(SUM(J23:J25),2)', totals.taxableAfterGst, roundCurrency(totals.taxableValue + totals.cgst + totals.sgst)],
     ['J27', 'H21', totals.nonTaxableValue, totals.nonTaxableValue],
     ['J28', 'ROUND(J26+J27,2)', totals.total, roundCurrency(totals.taxableAfterGst + totals.nonTaxableValue)],

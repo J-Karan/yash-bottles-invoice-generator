@@ -112,7 +112,7 @@ describe('buildInvoicePayload integration', () => {
       assert.match(generated.files.pdf, /\/downloads\/pdf\/2026-27\/05-May\//)
     } finally {
       if (generated?.invoice?.invoiceKey) {
-        await deleteInvoiceHistory(generated.invoice.invoiceKey)
+        await deleteInvoiceHistory(generated.invoice.invoiceKey, generated.invoice.editRevision)
       }
     }
   })
@@ -174,7 +174,7 @@ describe('E-way readiness integration', () => {
       assert.equal(entry.distanceSource, 'ship-to-default')
     } finally {
       if (generated?.invoice?.invoiceKey) {
-        await deleteInvoiceHistory(generated.invoice.invoiceKey)
+        await deleteInvoiceHistory(generated.invoice.invoiceKey, generated.invoice.editRevision)
       }
     }
   })
@@ -202,7 +202,7 @@ describe('E-way readiness integration', () => {
       assert.equal(entry.distanceSource, 'buyer-default')
     } finally {
       if (generated?.invoice?.invoiceKey) {
-        await deleteInvoiceHistory(generated.invoice.invoiceKey)
+        await deleteInvoiceHistory(generated.invoice.invoiceKey, generated.invoice.editRevision)
       }
     }
   })

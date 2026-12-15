@@ -92,7 +92,7 @@ function convertIndianIntegerToWords(number) {
   const remainder = number % 1000
 
   if (crore) {
-    parts.push(`${belowThousand(crore)} Crore`)
+    parts.push(`${convertIndianIntegerToWords(crore)} Crore`)
   }
   if (lakh) {
     parts.push(`${belowThousand(lakh)} Lakh`)

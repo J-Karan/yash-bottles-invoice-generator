@@ -1,8 +1,25 @@
 # EWB Invoice System - AI Agent Handoff
 
-Last updated: 2026-11-22 IST.
+Last updated: 2026-12-15 IST.
 
-## Release 0.3.18 - Current Implementation
+## Release 0.3.21
+
+Confirm the deployed revision separately. The release adds review checks for item
+description and HSN changes, plus PDF amount-in-words coverage for large totals.
+
+- Use repeated `key` parameters for E-way readiness. The workspace scopes each
+  request to one history page plus the open saved invoice. Preserve the legacy
+  unfiltered API response when no keys are provided.
+- Test invoice draft replacement, reset, logout and reduced-motion notifications
+  in `tests/ui/invoice-workspace.spec.js`. Switching views retains the draft.
+- Unsupported PDF characters must fail before publication. Check failure and
+  recovery with `server/invoice-safety.test.js` and supported characters with
+  `server/financial-integrity.test.js`. Historical regeneration uses the same
+  staging and publication journal as new invoices.
+- Shared transaction and invoice-number helpers live in `server/invoice-repository.js`.
+  See README.md for TLS settings, runtime ownership and offline backups.
+
+## Release 0.3.18 - Earlier Implementation
 
 - Historical edits use stored line, party and amount snapshots. New or replaced lines use current master data.
 - Startup repairs affected archived Excel rate formulas and completes artifact recovery before the server listens.
@@ -234,7 +251,7 @@ Configuration:
 
 - `server/config.js`: paths, `HOST`, `PORT`, required secrets, `INVOICE_SERVICE_FEE`,
   `maxLineItems = 8`.
-- Default host in source is `0.0.0.0`; production overrides to loopback through `.env`.
+- The default host is `127.0.0.1`. Direct network listeners require both TLS files.
 
 Auth and security:
 

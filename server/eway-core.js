@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import { getBusinessDateString, parseDateOnly } from './date-utils.js'
 import { dbPath } from './config.js'
-import { normalizeInvoiceKey } from './input-validation.js'
+import { minimumHsnDigits, normalizeInvoiceKey, validHsn, validationError } from './input-validation.js'
+import { defaultEwayInvoiceDistances } from './seed-data.js'
+import { gstComponent } from '../src/invoice-money.js'
 
 const supplier = {
   gstin: '27BZCPA4008G1ZX',
@@ -56,9 +58,7 @@ const stateCodeByGstinPrefix = {
   97: { stateName: 'OTHER TERRITORY', stateCode: 97 },
 }
 
-const minimumHsnDigits = Number(process.env.EWAY_MIN_HSN_DIGITS || 4)
-if (![4, 6].includes(minimumHsnDigits)) throw new Error('EWAY_MIN_HSN_DIGITS must be 4 or 6')
-const validBulkHsn = minimumHsnDigits === 6 ? /^(?:\d{6}|\d{8})$/ : /^(?:\d{4}|\d{6}|\d{8})$/
+const legacyDistances = new Map(defaultEwayInvoiceDistances)
 
 const invoiceQuery = `
   SELECT
@@ -80,15 +80,12 @@ const invoiceQuery = `
     i.buyer_address_line1_snapshot AS address_line1,
     i.buyer_address_line2_snapshot AS address_line2,
     i.buyer_address_line3_snapshot AS address_line3,
-    i.buyer_city_state_pin_snapshot AS city_state_pin,
-    b.ship_to_name,
-    b.ship_to_address
+    i.buyer_city_state_pin_snapshot AS city_state_pin
   FROM invoices i
-  LEFT JOIN buyers b ON b.buyer_code = i.buyer_code
 `
 
 const lineQuery = `
-  SELECT invoice_number, line_index, item_description_snapshot, hsn_code_snapshot, quantity, taxable_value, non_taxable_value
+  SELECT id, invoice_number, line_index, item_description_snapshot, hsn_code_snapshot, quantity, taxable_value, non_taxable_value
   FROM invoice_lines
 `
 
@@ -106,16 +103,22 @@ function openDb() {
   return db
 }
 
-function readEwayReadiness() {
+function readEwayReadiness(keys) {
+  if (keys !== undefined && !Array.isArray(keys)) throw validationError('Expected a list of invoice keys.')
+  if (keys && keys.length > 51) throw validationError('Request at most 51 invoice keys.')
+  const scope = keys?.map(normalizeInvoiceKey)
+  const filter = scope ? `WHERE i.invoice_key IN (${scope.map(() => '?').join(',')})` : ''
   const db = openDb()
   try {
-    const rows = db.prepare(`${invoiceQuery} ORDER BY i.created_at DESC, i.invoice_number DESC`).all()
+    const rows = db.prepare(`${invoiceQuery} ${filter} ORDER BY i.created_at DESC, i.invoice_number DESC`).all(...(scope || []))
+    const numbers = scope ? rows.map(row => row.invoice_number) : []
+    const lineFilter = scope ? `WHERE invoice_number IN (${numbers.map(() => '?').join(',')})` : ''
     const linesByInvoice = new Map()
-    for (const line of db.prepare(`${lineQuery} ORDER BY invoice_number, line_index`).iterate()) {
+    for (const line of db.prepare(`${lineQuery} ${lineFilter} ORDER BY invoice_number, line_index`).iterate(...numbers)) {
       if (!linesByInvoice.has(line.invoice_number)) linesByInvoice.set(line.invoice_number, [])
       linesByInvoice.get(line.invoice_number).push(line)
     }
-    const distanceConfig = readDistanceConfig(db)
+    const distanceConfig = readDistanceConfig(db, scope)
     const today = getBusinessDateString()
     const invoices = rows.map(row => buildReadinessEntry(
       row, linesByInvoice.get(row.invoice_number) || [], undefined, distanceConfig, today,
@@ -152,8 +155,38 @@ function buildReadinessEntry(row, lines, overrideDistanceKm, distanceConfig, tod
   }
   if (!destination.billingStateCode) missingFields.push('billing_state')
   if (!destination.stateCode) missingFields.push('ship_to_state')
-  if (lines.some(line => !validBulkHsn.test(sanitize(line.hsn_code_snapshot)))) {
-    blockingReasons.push(`A saved invoice line needs a valid HSN of at least ${minimumHsnDigits} digits`)
+  // NIC bulk 1.1.1026 limits apply to the assembled fields, including joined addresses.
+  function checkLength(field, value, max) {
+    if (value?.length > max) blockingReasons.push(`${field} exceeds ${max} characters`)
+  }
+  function checkAmount(field, value) {
+    if (!Number.isFinite(value) || Math.abs(value) >= 1e18) {
+      blockingReasons.push(`${field} must fit the NIC 18-digit amount limit`)
+    }
+  }
+  checkLength('docNo', row.invoice_number, 16)
+  checkLength('toTrdName', row.buyer_name_snapshot, 100)
+  checkLength('toAddr1', destination.address1, 120)
+  checkLength('toAddr2', destination.address2, 120)
+  checkLength('toPlace', destination.place, 50)
+  checkLength('vehicleNo', normalizeVehicleNumber(row.vehicle_number), 15)
+  checkAmount('totalValue', row.taxable_value)
+  checkAmount('cgstValue', row.cgst)
+  checkAmount('sgstValue', row.sgst)
+  checkAmount('OthValue', row.non_taxable_value)
+  checkAmount('totInvValue', row.total)
+  if (row.buyer_gstin_snapshot && !/^[0-9A-Z]{15}$/.test(row.buyer_gstin_snapshot)) {
+    blockingReasons.push('toGstin must contain 15 letters or digits')
+  }
+  for (const line of lines) {
+    checkLength(`Line ${line.line_index} productDesc`, line.item_description_snapshot, 100)
+    checkAmount(`Line ${line.line_index} taxableAmount`, line.taxable_value)
+    if (!validHsn(sanitize(line.hsn_code_snapshot))) {
+      blockingReasons.push(`Line ${line.line_index} needs a valid HSN of ${minimumHsnDigits === 6 ? '6 or 8' : '4, 6 or 8'} digits`)
+    }
+    if (!Number.isFinite(line.quantity) || line.quantity <= 0 || line.quantity >= 1e12) {
+      blockingReasons.push(`Line ${line.line_index} quantity must be positive and fit 12 digits`)
+    }
   }
   const taxable = roundAmount(lines.reduce((sum, line) => sum + line.taxable_value, 0))
   const nonTaxable = roundAmount(lines.reduce((sum, line) => sum + line.non_taxable_value, 0))
@@ -164,10 +197,13 @@ function buildReadinessEntry(row, lines, overrideDistanceKm, distanceConfig, tod
   if (nonTaxable !== roundAmount(row.non_taxable_value)) {
     blockingReasons.push('Saved non-taxable line values disagree with the invoice Other Amount')
   }
+  const matchesTax = value => value === roundAmount(row.cgst) && value === roundAmount(row.sgst)
   if (destination.billingStateCode && destination.billingStateCode !== supplier.stateCode) {
     blockingReasons.push('Interstate billing requires an invoice with IGST treatment')
-  } else if (roundAmount(taxable * 0.09) !== roundAmount(row.cgst) || roundAmount(taxable * 0.09) !== roundAmount(row.sgst)) {
-    blockingReasons.push('Saved GST amounts disagree with the invoice lines')
+  } else if (!matchesTax(gstComponent(taxable))) {
+    // Preserve previously issued half-paise results, never a general tolerance.
+    if (matchesTax(roundAmount(taxable * 0.09))) warnings.push('Using the issued legacy GST rounding.')
+    else blockingReasons.push('Saved GST amounts disagree with the invoice lines')
   }
   if (roundAmount(row.non_taxable_value + taxable + row.cgst + row.sgst) !== roundAmount(row.total)) {
     blockingReasons.push('Saved amounts disagree with the invoice total')
@@ -185,9 +221,6 @@ function buildReadinessEntry(row, lines, overrideDistanceKm, distanceConfig, tod
   if (distance.source === 'ambiguous-buyer') {
     warnings.push('Buyer has multiple historical distances; enter distance manually.')
   }
-  if (destination.source === 'buyer-master-guess') {
-    warnings.push('Ship-to place/pincode were inferred from buyer master text.')
-  }
 
   return {
     invoiceNumber: row.invoice_number,
@@ -199,6 +232,7 @@ function buildReadinessEntry(row, lines, overrideDistanceKm, distanceConfig, tod
     vehicleNumber: row.vehicle_number || '',
     total: Number(row.total || 0),
     lineCount: lines.length,
+    distanceRevision: lines[0]?.id,
     distanceKm: distance.distanceKm,
     distanceSource: distance.source,
     shipToPlace: destination.place,
@@ -223,7 +257,12 @@ function buildEwayBulkJson(invoiceKey, options = {}) {
     }
 
     const lines = db.prepare(`${lineQuery} WHERE invoice_number = ? ORDER BY line_index`).all(invoice.invoice_number)
-    const readiness = buildReadinessEntry(invoice, lines, options.distanceKm, readDistanceConfig(db), getBusinessDateString())
+    const readiness = buildReadinessEntry(invoice, lines, options.distanceKm, readDistanceConfig(db, [safeInvoiceKey]), getBusinessDateString())
+    if (options.distanceRevision !== undefined && String(readiness.distanceRevision) !== String(options.distanceRevision)) {
+      const error = new Error('Invoice changed. Refresh history and check the delivery distance.')
+      error.statusCode = 409
+      throw error
+    }
     if (!readiness.ready) {
       const reasons = [...readiness.blockingReasons, ...readiness.missingFields.map(field => `Missing ${field}`)]
       const error = new Error(reasons.join('. '))
@@ -309,10 +348,11 @@ function buildItemList(lines) {
   }))
 }
 
-function readDistanceConfig(db) {
+function readDistanceConfig(db, keys) {
+  const filter = keys ? `WHERE invoice_key IN (${keys.map(() => '?').join(',')})` : ''
   return {
     invoiceDistanceKm: Object.fromEntries(
-      db.prepare('SELECT invoice_key, distance_km FROM eway_invoice_distances').all()
+      db.prepare(`SELECT invoice_key, distance_km FROM eway_invoice_distances ${filter}`).all(...(keys || []))
         .map((row) => [row.invoice_key, Number(row.distance_km || 0)]),
     ),
     buyerDistanceKm: Object.fromEntries(
@@ -327,34 +367,47 @@ function readDistanceConfig(db) {
 }
 
 function resolveDistanceKm(invoice, overrideDistanceKm, distanceConfig = {}) {
-  const override = Number(overrideDistanceKm)
-  if (Number.isFinite(override) && override > 0) {
-    return { distanceKm: Math.round(override), source: 'manual-override' }
+  if (overrideDistanceKm !== undefined) {
+    const override = typeof overrideDistanceKm === 'string' && /^\d{1,4}$/.test(overrideDistanceKm)
+      ? Number(overrideDistanceKm) : overrideDistanceKm
+    if (!validDistance(override)) {
+      const error = new Error('Distance must be between 1 and 4000 km.')
+      error.statusCode = 400
+      throw error
+    }
+    return { distanceKm: override, source: 'manual-override' }
   }
 
-  const shipToAddress = sanitize(invoice.ship_to_address_snapshot ?? invoice.ship_to_address).toUpperCase()
-  if (shipToAddress.includes('MIDC LONAND')) {
+  const distinct = isBillToShipTo(invoice)
+  if (distinct && /\bMIDC LONAND\b/i.test(sanitize(invoice.ship_to_address_snapshot))) {
     return { distanceKm: 75, source: 'ship-to-default' }
   }
 
-  if (distanceConfig.invoiceDistanceKm?.[invoice.invoice_key]) {
-    return { distanceKm: distanceConfig.invoiceDistanceKm[invoice.invoice_key], source: 'historical-invoice' }
-  }
-
-  if (distanceConfig.buyerDistanceKm?.[invoice.buyer_code]) {
-    return { distanceKm: distanceConfig.buyerDistanceKm[invoice.buyer_code], source: 'buyer-default' }
+  // Older installs preloaded these key/value pairs even for nonexistent invoices.
+  // A serial number alone cannot establish the delivery route.
+  const specific = distanceConfig.invoiceDistanceKm[invoice.invoice_key]
+  if (validDistance(specific) && legacyDistances.get(invoice.invoice_key) !== specific) {
+    return { distanceKm: specific, source: 'historical-invoice' }
   }
 
   if (distanceConfig.ambiguousBuyerDistanceCodes?.has(invoice.buyer_code)) {
     return { distanceKm: 0, source: 'ambiguous-buyer' }
   }
 
+  const buyerKm = distanceConfig.buyerDistanceKm[invoice.buyer_code]
+  if (!distinct && validDistance(buyerKm)) {
+    return { distanceKm: buyerKm, source: 'buyer-default' }
+  }
   return { distanceKm: 0, source: 'missing' }
 }
 
+function validDistance(km) {
+  return Number.isInteger(km) && km >= 1 && km <= 4000
+}
+
 function deriveDestination(invoice) {
-  const shipToName = sanitize(invoice.ship_to_name_snapshot ?? invoice.ship_to_name)
-  const shipToAddress = sanitize(invoice.ship_to_address_snapshot ?? invoice.ship_to_address)
+  const shipToName = sanitize(invoice.ship_to_name_snapshot)
+  const shipToAddress = sanitize(invoice.ship_to_address_snapshot)
   const hasDistinctShipTo = isBillToShipTo(invoice)
 
   const sourceText = hasDistinctShipTo
@@ -370,11 +423,14 @@ function deriveDestination(invoice) {
   const billingState = stateFromGstin(invoice.buyer_gstin_snapshot)
   // Legacy Waluj delivery snapshots carry the India Post PIN but omit the state.
   const pinState = pincode === 431136 ? stateCodeByGstinPrefix[27] : null
-  const stateText = hasDistinctShipTo ? sourceText : invoice.city_state_pin || sourceText
+  const stateText = sanitize(hasDistinctShipTo ? sourceText : invoice.city_state_pin || sourceText)
   const addressState = shippingStates.find(state => state.pattern.test(stateText))
+  const withoutState = addressState ? stateText.replace(addressState.pattern, '') : stateText
   const state = addressState || pinState || (hasDistinctShipTo ? null : billingState)
-  const stateConflict = addressState && pinState && addressState.stateCode !== pinState.stateCode
-  const place = extractPlace(addressState && addressState.stateCode !== 7 ? sourceText.replace(addressState.pattern, '') : sourceText)
+  const stateConflict = (addressState && pinState && addressState.stateCode !== pinState.stateCode) ||
+    (!hasDistinctShipTo && billingState && state?.stateCode !== billingState.stateCode) ||
+    shippingStates.some(other => other !== addressState && other.pattern.test(withoutState))
+  const place = extractPlace(addressState?.stateCode === 7 ? stateText : withoutState)
 
   return {
     address1: sanitize(hasDistinctShipTo ? shipToName : invoice.address_line1) || invoice.buyer_name_snapshot,
@@ -383,13 +439,12 @@ function deriveDestination(invoice) {
     pincode,
     billingStateCode: billingState?.stateCode,
     stateCode: stateConflict ? null : state?.stateCode,
-    source: hasDistinctShipTo ? 'ship-to-address' : 'buyer-master-guess',
   }
 }
 
 function isBillToShipTo(invoice) {
-  const shipToName = sanitize(invoice.ship_to_name_snapshot ?? invoice.ship_to_name).toUpperCase()
-  const shipToAddress = sanitize(invoice.ship_to_address_snapshot ?? invoice.ship_to_address)
+  const shipToName = sanitize(invoice.ship_to_name_snapshot).toUpperCase()
+  const shipToAddress = sanitize(invoice.ship_to_address_snapshot)
   if (!shipToAddress || shipToName === 'SAME AS TO') {
     return false
   }
@@ -402,15 +457,20 @@ function stateFromGstin(gstin) {
   return stateCodeByGstinPrefix[prefix] || null
 }
 
+export function unsupportedBillingState(gstin) {
+  const state = stateFromGstin(gstin)
+  return Boolean(state && state.stateCode !== supplier.stateCode)
+}
+
 const shippingStates = Object.values(stateCodeByGstinPrefix)
   .filter(state => state.stateCode !== 28)
   .sort((a, b) => b.stateName.length - a.stateName.length)
   .map(state => ({ ...state, pattern: new RegExp(`\\b${state.stateName}\\b`, 'i') }))
 
 function extractPincode(value) {
-  const compact = String(value || '').replace(/\s+/g, ' ')
-  const match = compact.match(/(\d{3})\s?(\d{3})(?!\d)/)
-  return match ? Number(`${match[1]}${match[2]}`) : 0
+  const pins = sanitize(value).match(/\b[1-9]\d{2} ?\d{3}\b/g) || []
+  const unique = new Set(pins.map(pin => Number(pin.replace(' ', ''))))
+  return unique.size === 1 ? [...unique][0] : 0
 }
 
 const genericAddressWords = new Set([
@@ -420,26 +480,13 @@ const genericAddressWords = new Set([
 ])
 
 function extractPlace(value) {
-  const source = sanitize(value)
-    .replace(/(\d{3})\s?(\d{3})(?!\d)/g, '')
-    .replace(/\bMAHARASHTRA\b/gi, '')
-    .replace(/[.,-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  if (!source) return ''
-
-  const parts = source.split(/\s+/).filter((part) => /[a-z]/i.test(part))
-  if (!parts.length) return ''
-
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const word = parts[i]
-    if (!genericAddressWords.has(word.toUpperCase())) {
-      return word
-    }
-  }
-
-  return parts.at(-1) || ''
+  const locality = value.replace(/\b\d{3} ?\d{3}\b/g, '')
+    .split(/[,;\n]/).map(part => part.trim()).filter(part => /[a-z]/i.test(part)).at(-1)
+  if (!locality) return ''
+  const words = locality.replace(/\b(?:dist(?:rict)?|taluka|pin(?:code)?)\b\.?/gi, '')
+    .replace(/^[\s-]+|[\s-]+$/g, '').split(/\s+/)
+  const streetEnd = words.findLastIndex(word => genericAddressWords.has(word.toUpperCase()))
+  return words.slice(streetEnd + 1).filter(word => /[a-z]/i.test(word)).join(' ')
 }
 
 function normalizeVehicleNumber(value) {
@@ -447,7 +494,7 @@ function normalizeVehicleNumber(value) {
 }
 
 function normalizeProductName(value) {
-  return sanitize(value).split('(')[0].slice(0, 100) || 'GLASS BOTTLES'
+  return sanitize(value).split('(')[0].trim() || 'GLASS BOTTLES'
 }
 
 function formatIndianDate(value) {
