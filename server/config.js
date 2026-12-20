@@ -1,9 +1,8 @@
-import { existsSync } from 'fs'
-import path from 'path'
-import { fileURLToPath } from 'url'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+const __filename = import.meta.filename
+const __dirname = import.meta.dirname
 const rootDir = path.resolve(__dirname, '..')
 
 if (process.env.NODE_TEST_CONTEXT && !process.env.INVOICE_TEST_RUNTIME) {

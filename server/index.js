@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import path from 'path'
-import { fileURLToPath } from 'url'
+import path from 'node:path'
 import { app } from './app.js'
 import { host, port, tlsCertFile, tlsKeyFile } from './config.js'
 import { dbReady, buildInvoicePayload, generateExcelInvoice, generatePdfInvoice } from './invoice-core.js'
 
-const entryFile = fileURLToPath(import.meta.url)
+const entryFile = import.meta.filename
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === entryFile
 
 if (isDirectRun) {

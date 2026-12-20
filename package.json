@@ -1,7 +1,7 @@
 {
   "name": "invoice-web-app",
   "private": true,
-  "version": "0.3.23",
+  "version": "0.3.24",
   "type": "module",
   "scripts": {
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
@@ -19,8 +19,8 @@
     "cors": "^2.8.5",
     "csv-parse": "^7.0.3",
     "exceljs": "^4.4.0",
-    "jszip": "^3.10.1",
-    "express": "^4.21.2",
+    "express": "^4.22.3",
+    "jszip": "^3.10.2",
     "pdf-lib": "^1.17.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -28,10 +28,10 @@
   "devDependencies": {
     "@babel/parser": "^7.29.7",
     "@babel/traverse": "^7.29.7",
-    "@playwright/test": "^1.60.0",
-    "@vitejs/plugin-react": "^6.0.2",
+    "@playwright/test": "^1.66.1",
+    "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^9.2.3",
-    "vite": "^8.0.16"
+    "vite": "^8.4.4"
   },
   "overrides": {
     "glob": "14.0.6",

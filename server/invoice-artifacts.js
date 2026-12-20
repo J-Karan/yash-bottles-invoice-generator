@@ -1,5 +1,5 @@
-import fs from 'fs/promises'
-import path from 'path'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { generatedExcelDir, generatedPdfDir } from './config.js'
 import { parseDateOnly } from './date-utils.js'
 import { deriveFinancialYearSuffix } from './invoice-rules.js'

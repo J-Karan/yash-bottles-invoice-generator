@@ -1,6 +1,6 @@
 import { acquireRuntimeLock } from './runtime-lock.js'
-import fs from 'fs/promises'
-import path from 'path'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parse } from 'csv-parse/sync'
 import {

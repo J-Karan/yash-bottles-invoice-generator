@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 const baseUrl = 'http://127.0.0.1:5173'
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const rootDir = path.resolve(import.meta.dirname, '..')
 const playwrightCli = path.join(rootDir, 'node_modules', '@playwright', 'test', 'cli.js')
 
 const vite = await createServer({

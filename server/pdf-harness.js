@@ -1,11 +1,8 @@
-import fs from 'fs/promises'
-import path from 'path'
-import { fileURLToPath } from 'url'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { generatePdfInvoice } from './index.js'
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-const rootDir = path.resolve(__dirname, '..')
+const rootDir = path.resolve(import.meta.dirname, '..')
 const outputDir = path.join(rootDir, 'debug', 'pdf-harness')
 
 const baselineInvoice = {

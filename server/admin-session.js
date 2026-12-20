@@ -1,4 +1,4 @@
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 
 const sessionTtlMs = 1000 * 60 * 60 * 8
 const cleanupIntervalMs = 1000 * 60 * 15

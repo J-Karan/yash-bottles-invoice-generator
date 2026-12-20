@@ -1,4 +1,4 @@
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 
 function safeEqual(left, right) {
   if (!left || !right || typeof left !== 'string' || typeof right !== 'string') {

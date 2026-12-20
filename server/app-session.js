@@ -1,7 +1,7 @@
 import { invalidateAdminForApp } from './admin-session.js'
 import { appPassword, appUsername } from './config.js'
 import { safeEqual } from './secret-utils.js'
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 
 const sessionTtlMs = 1000 * 60 * 60 * 12
 const cleanupIntervalMs = 1000 * 60 * 15

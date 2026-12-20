@@ -1,5 +1,13 @@
 const changeLogEntries = [
   {
+    version: '0.3.24',
+    title: 'Runtime modernization and dependency updates',
+    changes: [
+      'Updated Node.js built-in module imports and replaced legacy file URL path helpers with modern ESM metadata properties.',
+      'Updated Express, JSZip, Vite, the React Vite plugin, and Playwright to current compatible releases, removing the Node.js module.register() deprecation warning.',
+    ],
+  },
+  {
     version: '0.3.23',
     title: 'Additional security hardening',
     changes: [
