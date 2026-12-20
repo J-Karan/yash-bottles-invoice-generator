@@ -130,7 +130,7 @@ it('preserves historical rates and parties through the authenticated edit API', 
   const [item] = await core.readItems()
   const buyer = (await core.readBuyers()).find(b => b.Buyer_Code === input.buyerCode)
   try {
-    assert.deepEqual(await (await fetch(base + '/api/health')).json(), { ok: true, storage: 'sqlite' })
+    assert.deepEqual(await (await fetch(base + '/api/health')).json(), { ok: true })
     const login = await post('/api/auth/login', { username: process.env.APP_USERNAME, password: process.env.APP_PASSWORD })
     headers['X-Invoice-Session'] = (await login.json()).token
     const reviewed = await core.buildInvoicePayload(input)

@@ -115,9 +115,9 @@ app.get('/api/health', async (_req, res) => {
   try {
     await dbReady
     checkDatabaseHealth()
-    res.json({ ok: true, storage: 'sqlite' })
+    res.json({ ok: true })
   } catch {
-    res.status(503).json({ ok: false, storage: 'sqlite' })
+    res.status(503).json({ ok: false })
   }
 })
 
@@ -387,16 +387,22 @@ app.post('/api/invoices/generate', async (req, res) => {
   }
 })
 
+// Unknown API paths get a JSON 404 instead of Express's default HTML error.
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found.' })
+})
+
 if (fsSync.existsSync(distDir)) {
   app.use(express.static(distDir))
 
-  app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/downloads')) {
-      next()
+  // Only the app root is a real client route; anything else is a true 404.
+  app.get('*', (req, res) => {
+    if (req.path === '/') {
+      res.sendFile(path.join(distDir, 'index.html'))
       return
     }
 
-    res.sendFile(path.join(distDir, 'index.html'))
+    res.status(404).json({ error: 'Not found.' })
   })
 }
 

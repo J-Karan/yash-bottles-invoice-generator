@@ -1,5 +1,15 @@
 const changeLogEntries = [
   {
+    version: '0.3.22',
+    title: 'Security hardening',
+    changes: [
+      'The health check no longer reports which storage engine runs the service.',
+      'Unknown addresses return a proper Not Found response instead of the app page, and unknown API addresses return a JSON error.',
+      'Rate-limited logins now say how long to wait before trying again.',
+      'Sign-in now takes the same time for a wrong username as for a wrong password.',
+    ],
+  },
+  {
     version: '0.3.21',
     title: 'Invoice review, safer retries and faster history',
     changes: [

@@ -45,6 +45,7 @@ function createRateLimiter(options = {}) {
     attempts.set(key, record)
 
     if (record.count > maxAttempts) {
+      res.set('Retry-After', String(Math.max(1, Math.ceil((record.resetAt - now) / 1000))))
       res.status(429).json({ error: message })
       return
     }

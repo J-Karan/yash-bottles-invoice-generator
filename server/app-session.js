@@ -79,7 +79,10 @@ function getAppSessionCount() {
 }
 
 function credentialsMatch(username, password) {
-  return safeEqual(username, appUsername) && safeEqual(password, appPassword)
+  // Compare both unconditionally so a wrong username cannot be confirmed by timing.
+  const userOk = safeEqual(username, appUsername)
+  const passOk = safeEqual(password, appPassword)
+  return userOk && passOk
 }
 
 export {

@@ -140,6 +140,24 @@ describe('request hardening', () => {
     })
   })
 
+  it('returns JSON 404s for unknown api and app paths instead of Express HTML', async () => {
+    await withTestServer(async (baseUrl) => {
+      const token = await loginForTest(baseUrl)
+      try {
+        const apiMiss = await fetch(`${baseUrl}/api/no-such-route`, {
+          headers: { 'X-Invoice-Session': token },
+        })
+        assert.equal(apiMiss.status, 404)
+        assert.equal(apiMiss.headers.get('content-type'), 'application/json; charset=utf-8')
+
+        const appMiss = await fetch(`${baseUrl}/no-such-page`)
+        assert.equal(appMiss.status, 404)
+      } finally {
+        await logoutForTest(baseUrl, token)
+      }
+    })
+  })
+
   it('rate limits login per forwarded client ip, not globally', async () => {
     await withTestServer(async (baseUrl) => {
       const badLogin = (forwardedFor) =>
@@ -153,12 +171,14 @@ describe('request hardening', () => {
         })
 
       let lastStatus = 0
+      let lastResponse = null
       for (let attempt = 1; attempt <= 11; attempt += 1) {
-        const response = await badLogin('203.0.113.5')
-        lastStatus = response.status
-        await response.json()
+        lastResponse = await badLogin('203.0.113.5')
+        lastStatus = lastResponse.status
+        await lastResponse.json()
       }
       assert.equal(lastStatus, 429)
+      assert.ok(Number(lastResponse.headers.get('retry-after')) > 0)
 
       const otherClient = await badLogin('203.0.113.6')
       assert.equal(otherClient.status, 401)
