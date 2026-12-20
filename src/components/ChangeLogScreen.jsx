@@ -1,5 +1,16 @@
 const changeLogEntries = [
   {
+    version: '0.3.23',
+    title: 'Additional security hardening',
+    changes: [
+      'API and invoice download responses always disable browser and proxy caching regardless of URL letter casing.',
+      'The default allowed origin list no longer includes local development addresses on production.',
+      'Unknown addresses return a JSON Not Found response for all HTTP methods.',
+      'Protected invoice downloads force file download headers and include stricter cross-origin isolation headers.',
+      'Login endpoints reject non-text credential payloads and admin buyer/item requests encode identifiers safely.',
+    ],
+  },
+  {
     version: '0.3.22',
     title: 'Security hardening',
     changes: [

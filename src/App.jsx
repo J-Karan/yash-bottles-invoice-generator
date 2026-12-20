@@ -859,7 +859,7 @@ function App() {
 
     try {
       const isEditing = Boolean(editingBuyerCode)
-      const response = await adminFetch(isEditing ? `/api/buyers/${editingBuyerCode}` : '/api/buyers', {
+      const response = await adminFetch(isEditing ? `/api/buyers/${encodeURIComponent(editingBuyerCode)}` : '/api/buyers', {
         method: isEditing ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -921,7 +921,7 @@ function App() {
 
     try {
       const isEditing = Boolean(editingItemCode)
-      const response = await adminFetch(isEditing ? `/api/items/${editingItemCode}` : '/api/items', {
+      const response = await adminFetch(isEditing ? `/api/items/${encodeURIComponent(editingItemCode)}` : '/api/items', {
         method: isEditing ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -967,7 +967,7 @@ function App() {
     setBuyerStatus('')
 
     try {
-      const response = await adminFetch(`/api/buyers/${buyerCode}`, { method: 'DELETE' })
+      const response = await adminFetch(`/api/buyers/${encodeURIComponent(buyerCode)}`, { method: 'DELETE' })
       const data = await readResponseJson(response)
       if (!response.ok) {
         throw new Error(data.error || 'Failed to delete buyer.')
@@ -1005,7 +1005,7 @@ function App() {
     setItemStatus('')
 
     try {
-      const response = await adminFetch(`/api/items/${itemCode}`, { method: 'DELETE' })
+      const response = await adminFetch(`/api/items/${encodeURIComponent(itemCode)}`, { method: 'DELETE' })
       const data = await readResponseJson(response)
       if (!response.ok) {
         throw new Error(data.error || 'Failed to delete item.')

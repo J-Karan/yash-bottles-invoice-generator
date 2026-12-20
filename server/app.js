@@ -43,7 +43,8 @@ import { readInvoiceHistoryCount } from './invoice-repository.js'
 
 const app = express()
 const allowedCorsOrigins = new Set(
-  (process.env.CORS_ORIGIN || 'https://invoice.yashbottles.in,http://localhost:5173,http://127.0.0.1:5173')
+  // Default strictly to the production origin; opt in to dev origins via CORS_ORIGIN.
+  (process.env.CORS_ORIGIN || 'https://invoice.yashbottles.in')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
@@ -82,7 +83,16 @@ app.use(handleJsonBodyError)
 
 function securityHeaders(req, res, next) {
   const isHttps = req.secure
-  if (req.path.startsWith('/api/') || req.path.startsWith('/downloads/')) res.set('Cache-Control', 'no-store')
+  // Express routes case-insensitively, so normalize path before marking responses uncacheable.
+  const lowerPath = req.path.toLowerCase()
+  if (
+    lowerPath === '/api' ||
+    lowerPath.startsWith('/api/') ||
+    lowerPath === '/downloads' ||
+    lowerPath.startsWith('/downloads/')
+  ) {
+    res.set('Cache-Control', 'no-store')
+  }
   if (isHttps) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
   }
@@ -90,6 +100,8 @@ function securityHeaders(req, res, next) {
   res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
   const cspDirectives = [
     "default-src 'self'",
     "script-src 'self'",
@@ -124,8 +136,11 @@ app.get('/api/health', async (_req, res) => {
 app.post('/api/auth/login', appLoginLimiter, async (req, res) => {
   try {
     await dbReady
-    const username = String(req.body?.username || '').trim()
-    const password = String(req.body?.password || '')
+    // Reject non-string credentials instead of coercing arrays like ["secret"].
+    const rawUsername = req.body?.username
+    const rawPassword = req.body?.password
+    const username = typeof rawUsername === 'string' ? rawUsername.trim() : ''
+    const password = typeof rawPassword === 'string' ? rawPassword : ''
     if (!credentialsMatch(username, password)) {
       res.status(401).json({ error: 'Invalid username or password.' })
       return
@@ -153,8 +168,15 @@ app.post('/api/auth/logout', requireAppSession, (req, res) => {
   res.json({ ok: true })
 })
 
-app.use('/downloads/excel', requireAppSession, express.static(generatedExcelDir))
-app.use('/downloads/pdf', requireAppSession, express.static(generatedPdfDir))
+const protectedStaticOptions = {
+  index: false,
+  setHeaders(res) {
+    // Prevent browsers from rendering protected invoice documents inline.
+    res.setHeader('Content-Disposition', 'attachment')
+  },
+}
+app.use('/downloads/excel', requireAppSession, express.static(generatedExcelDir, protectedStaticOptions))
+app.use('/downloads/pdf', requireAppSession, express.static(generatedPdfDir, protectedStaticOptions))
 app.use('/api', requireAppSession)
 
 app.get('/api/masters', async (_req, res) => {
@@ -173,7 +195,8 @@ app.get('/api/masters', async (_req, res) => {
 app.post('/api/admin/login', adminLoginLimiter, async (req, res) => {
   try {
     await dbReady
-    const password = String(req.body?.password || '')
+    // Reject non-string passwords so arrays cannot coerce into a match.
+    const password = typeof req.body?.password === 'string' ? req.body.password : ''
     if (!safeEqual(password, adminPassword)) {
       res.status(401).json({ error: 'Invalid admin password.' })
       return
@@ -396,15 +419,15 @@ if (fsSync.existsSync(distDir)) {
   app.use(express.static(distDir))
 
   // Only the app root is a real client route; anything else is a true 404.
-  app.get('*', (req, res) => {
-    if (req.path === '/') {
-      res.sendFile(path.join(distDir, 'index.html'))
-      return
-    }
-
-    res.status(404).json({ error: 'Not found.' })
+  app.get('/', (_req, res) => {
+    res.sendFile(path.join(distDir, 'index.html'))
   })
 }
+
+// Return JSON 404 for all remaining unknown paths and methods (no Express HTML fingerprint).
+app.use((_req, res) => {
+  res.status(404).json({ error: 'Not found.' })
+})
 
 app.use(handleUnexpectedError)
 

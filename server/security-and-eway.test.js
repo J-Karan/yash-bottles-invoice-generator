@@ -152,6 +152,105 @@ describe('request hardening', () => {
 
         const appMiss = await fetch(`${baseUrl}/no-such-page`)
         assert.equal(appMiss.status, 404)
+
+        const postMiss = await fetch(`${baseUrl}/no-such-page`, { method: 'POST' })
+        assert.equal(postMiss.status, 404)
+        assert.equal(postMiss.headers.get('content-type'), 'application/json; charset=utf-8')
+        assert.deepEqual(await postMiss.json(), { error: 'Not found.' })
+
+        const deleteMiss = await fetch(`${baseUrl}/nope`, { method: 'DELETE' })
+        assert.equal(deleteMiss.status, 404)
+        assert.equal(deleteMiss.headers.get('content-type'), 'application/json; charset=utf-8')
+      } finally {
+        await logoutForTest(baseUrl, token)
+      }
+    })
+  })
+
+  it('sets Cache-Control no-store case-insensitively on API and download paths', async () => {
+    await withTestServer(async (baseUrl) => {
+      const token = await loginForTest(baseUrl)
+      try {
+        for (const reqPath of ['/api/masters', '/API/masters', '/downloads/pdf/missing.pdf', '/DOWNLOADS/pdf/missing.pdf']) {
+          const response = await fetch(`${baseUrl}${reqPath}`, {
+            headers: { 'X-Invoice-Session': token },
+          })
+          assert.equal(response.headers.get('cache-control'), 'no-store', `expected no-store for ${reqPath}`)
+          assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin')
+          assert.equal(response.headers.get('cross-origin-opener-policy'), 'same-origin')
+        }
+      } finally {
+        await logoutForTest(baseUrl, token)
+      }
+    })
+  })
+
+  it('sets Content-Disposition attachment on protected invoice downloads', async () => {
+    const fs = await import('node:fs/promises')
+    const path = await import('node:path')
+    const { generatedPdfDir } = await import('./config.js')
+    const fixtureFile = path.join(generatedPdfDir, 'security-attachment-check.pdf')
+    await fs.writeFile(fixtureFile, '%PDF-1.4\n%test\n')
+    try {
+      await withTestServer(async (baseUrl) => {
+        const token = await loginForTest(baseUrl)
+        try {
+          const response = await fetch(`${baseUrl}/downloads/pdf/security-attachment-check.pdf`, {
+            headers: { 'X-Invoice-Session': token },
+          })
+          assert.equal(response.status, 200)
+          assert.equal(response.headers.get('cache-control'), 'no-store')
+          assert.match(response.headers.get('content-disposition') || '', /^attachment\b/i)
+        } finally {
+          await logoutForTest(baseUrl, token)
+        }
+      })
+    } finally {
+      await fs.rm(fixtureFile, { force: true })
+    }
+  })
+
+  it('excludes localhost dev origins from default CORS allowlist', async () => {
+    await withTestServer(async (baseUrl) => {
+      const prodOrigin = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://invoice.yashbottles.in' },
+      })
+      assert.equal(prodOrigin.headers.get('access-control-allow-origin'), 'https://invoice.yashbottles.in')
+
+      for (const devOrigin of ['http://localhost:5173', 'http://127.0.0.1:5173', 'https://evil.example']) {
+        const response = await fetch(`${baseUrl}/api/health`, {
+          headers: { Origin: devOrigin },
+        })
+        assert.equal(response.headers.get('access-control-allow-origin'), null, `unexpected CORS allow for ${devOrigin}`)
+      }
+    })
+  })
+
+  it('rejects non-string credential payloads instead of coercing arrays', async () => {
+    await withTestServer(async (baseUrl) => {
+      const appArrayLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: [process.env.APP_USERNAME || 'jkaran'],
+          password: [process.env.APP_PASSWORD],
+        }),
+      })
+      assert.equal(appArrayLogin.status, 401)
+      assert.deepEqual(await appArrayLogin.json(), { error: 'Invalid username or password.' })
+
+      const token = await loginForTest(baseUrl)
+      try {
+        const adminArrayLogin = await fetch(`${baseUrl}/api/admin/login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Invoice-Session': token,
+          },
+          body: JSON.stringify({ password: [process.env.ADMIN_PASSWORD] }),
+        })
+        assert.equal(adminArrayLogin.status, 401)
+        assert.deepEqual(await adminArrayLogin.json(), { error: 'Invalid admin password.' })
       } finally {
         await logoutForTest(baseUrl, token)
       }
