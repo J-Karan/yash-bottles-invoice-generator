@@ -2,122 +2,31 @@
 
 Last updated: 2026-12-15 IST.
 
-## Release 0.3.21
+## Start here
 
-Confirm the deployed revision separately. The release adds review checks for item
-description and HSN changes, plus PDF amount-in-words coverage for large totals.
+**0.3.21 is deployed.** On 15 December 2026, local `main`, `origin/main` and Nyx
+all pointed to `39ee1cc`. The preceding release was `0.3.20` at `77ee7dc`.
+The audit and implementation stages through 4G are complete. No follow-up
+deployment is pending. Check the live revision again before relying on this snapshot.
 
-- Use repeated `key` parameters for E-way readiness. The workspace scopes each
-  request to one history page plus the open saved invoice. Preserve the legacy
-  unfiltered API response when no keys are provided.
-- Test invoice draft replacement, reset, logout and reduced-motion notifications
-  in `tests/ui/invoice-workspace.spec.js`. Switching views retains the draft.
-- Unsupported PDF characters must fail before publication. Check failure and
-  recovery with `server/invoice-safety.test.js` and supported characters with
-  `server/financial-integrity.test.js`. Historical regeneration uses the same
-  staging and publication journal as new invoices.
-- Shared transaction and invoice-number helpers live in `server/invoice-repository.js`.
-  See README.md for TLS settings, runtime ownership and offline backups.
-
-## Release 0.3.18 - Earlier Implementation
-
-- Historical edits use stored line, party and amount snapshots. New or replaced lines use current master data.
-- Startup repairs affected archived Excel rate formulas and completes artifact recovery before the server listens.
-- Latest-invoice deletion stages files in the private publication journal and restores them if the transaction rolls back.
-- Deployment runs local unit, build and browser checks and verifies the Git revision before restarting Nyx.
-
-## Release 0.3.17 - Earlier Implementation
-
-This section supersedes older implementation and version notes below.
-
-- Critical and high-severity dependency vulnerabilities patched (`proxy-addr`, `body-parser`, `qs`, `csv-parse`, `brace-expansion`, `shell-quote`, `source-map-js`). Production `npm audit --omit=dev` has 0 vulnerabilities.
-- `safeEqual` secret comparison rejects empty, falsy, or non-string values immediately, preventing empty credential bypass.
-- Rate limiting normalizes request paths (stripping trailing slashes and lowercasing) so route variations share the same rate-limit bucket.
-- Rate limiting Map and in-memory session stores (`appSessions`, `adminSessions`) are bounded to 5,000 entries to prevent memory exhaustion DoS.
-- Re-authenticating via login invalidates any previously supplied session tokens, preventing session fixation and lingering tokens.
-- Internal error responses across all API endpoints are sanitized with a unified `sendErrorResponse` helper, preventing database paths, query internals, and stack traces from leaking on 500 errors.
-- URL route parameters on admin master endpoints (`/api/buyers/:buyerCode` and `/api/items/:itemCode`) and invoice endpoints (`/api/invoices/:invoiceKey`) are strictly validated against code/key patterns before hitting database queries or mutation queues.
-- E-way bulk JSON generation validates manual `distanceKm` inputs against official limits (1 to 4000 km).
-- Publication journal directory cleanup uses resilient recursive removal (`fs.rmSync`) to prevent `ENOTEMPTY` crashes.
-
-## Release 0.3.16 — Earlier Implementation
-
-This section supersedes older implementation and version notes below.
-
-- Startup SQLite database initialization enforces foreign keys (`PRAGMA foreign_keys = ON`).
-- Invoice deletion and buyer deletion explicitly remove child lines and ship-to options
-  to guarantee zero orphan records.
-- Payment marking runs inside the serialized mutation queue (`withInvoiceMutation`) and
-  updates only the specific invoices captured in the unpaid query snapshot.
-- PDF generation maps Rupee symbols (`₹` to `Rs.`), curly quotes, and sanitizes text to
-  WinAnsi charset before measurement and drawing, preventing PDF creation 500 errors.
-- Text wrapping in PDF rendering slices overlong single words to avoid table cell overflows.
-- CSP `upgrade-insecure-requests` is served conditionally when requests are HTTPS or behind
-  an HTTPS proxy, keeping local LAN plain HTTP mode completely functional.
-- Invoices use `INSERT INTO ... ON CONFLICT(invoice_number) DO UPDATE SET ...` instead of
-  `INSERT OR REPLACE` to eliminate delete-and-reinsert side effects.
-- Legacy space-separated timestamps (`YYYY-MM-DD HH:MM:SS`) are automatically normalized to
-  ISO strings on startup, ensuring exact chronological sorting.
-- Excel generation preserves active formulas in columns F, H, I, J and summary rows 21 and 23–28
-  while writing pre-calculated results into the workbook cache, ensuring all lines, taxes, and
-  totals display immediately across all viewers (including Protected View, mobile, and web)
-  without blank cells or 0.00.
-- Login and payment rate limiters reset their attempt counters on successful authentication.
-- Main invoice draft form includes dirty tracking hooked into `beforeunload`.
-- In-flight preview requests track individual invoice keys rather than a global boolean.
-- Modal focus trap uses a reference counter to maintain body scroll lock across multiple modals.
-- History file availability checks run non-blocking asynchronous `fs.access` queries.
-- E-way readiness and export reuse the shared SQLite database connection.
-
-## Release 0.3.14 — Earlier Implementation
-
-This section supersedes older implementation and version notes below.
-
-- Invoice deletion is limited to the highest serial in the newest financial year
-  present in the database. The server and history view enforce the same rule.
-- The invoice form and preview size independently on desktop to avoid blank space
-  below the form's save action.
-- Saved invoice forms are locked; explicit editing regenerates the same invoice.
-  Saved display snapshots keep previews aligned while master data changes.
-- Unsaved buyer/item changes guard record selection and workspace navigation.
-- History uses server search, offset/limit pagination and global canDelete flags.
-- Mobile forms use expandable calculations and a sticky save bar; the live preview
-  is toggled and historical party details reflow vertically.
-- Logout clears drafts. Admin requests use the shared workspace session handler.
-- Invoice creation and deletion share an in-process mutation queue. Creation cannot
-  overwrite an existing number; edits carry an explicit invoice key.
-- Excel/PDF publication runs inside the synchronous SQLite save transaction. Recovery
-  manifests and previous file copies live under `data/invoice-publications/`; committed
-  publications finish cleanup, while uncommitted publications restore the previous files.
-  Do not manually delete this directory while a recovery is pending.
-- Successful date edits remove artifacts from the previous month directory.
-- Invoices snapshot buyer billing addresses as well as the existing name, GSTIN and
-  ship-to fields. History previews, regenerated artifacts and E-way exports use snapshots.
-  Legacy billing addresses are frozen from current masters once; this does not recover
-  historical address changes that were never saved.
-- `npm test` uses `scripts/run-tests.mjs`, synthetic masters and a temporary runtime.
-  Direct database tests without the isolated runtime are rejected. Deployments run
-  `npm test` and never need production secrets for tests.
-- The existing mobile preview table wrapper is preserved.
-- Loopback proxy trust, E-way busy timeout and route startup waits already exist in
-  source; older risk entries below describing them as missing are stale.
-
-
-This is the first file an AI agent should read for this project. It summarizes the local
-repository, the live Nyx deployment, runtime data shape, verification results, and the
-rules that matter for safe changes. If anything here differs from source code or live
-Nyx configuration, treat the source code and Nyx as authoritative, then update this file.
+Read this file, `README.md`, `package.json` and the affected source. Prefer the
+current implementation when they differ. The in-app release history lives in
+`src/components/ChangeLogScreen.jsx`. The sections below describe the deployed
+release, its invariants and the checks performed at cutover.
 
 ## Hard Rules
 
 - Do not commit `.env`, database files, generated invoices, logs, backups, or raw secrets.
 - Do not write actual passwords or secret values into this file, `README.md`, tests, commits,
   issue text, screenshots, or chat summaries.
-- Production secrets live only on Nyx in `/home/ubuntu/ewb-invoice-system-git/.env`.
+- The authoritative production configuration is the Nyx systemd environment file. Keep local `secrets.md` private and Git-ignored.
 - Production invoice data is private. Read it only when needed, summarize counts and shape,
   and avoid copying buyer/item/invoice details into docs unless explicitly required.
 - Generated Excel/PDF files are runtime artifacts, not source files.
-- Before deployment, preserve masters and SQLite with the existing backup flow.
+- Before an approved deployment, verify a fresh offline snapshot of SQLite, both
+  master CSVs and generated files. Never overwrite or prune existing backups.
+- Use synthetic fixtures in a disposable runtime for all tests. Do not exercise
+  invoice creation, payment, deletion or admin changes against production.
 - Latest invoice deletion must remain gapless and latest-only.
 - If touching invoice math, numbering, payment, auth, export, or E-way behavior, run tests
   before declaring the work done.
@@ -145,9 +54,9 @@ Core behavior:
 Package:
 
 - Name: `invoice-web-app`
-- Version: `0.3.11`
+- Version: `0.3.21`
 - Module type: ESM
-- Required Node engine: `>=22.5.0`
+- Required Node engine: `>=22.13.0`
 
 Important commands:
 
@@ -156,28 +65,25 @@ Important commands:
 - `npm run dev:client`: Vite client only.
 - `npm run build`: production frontend build.
 - `npm start`: start `server/index.js`.
-- `npm test`: Node test runner.
+- `npm test` runs `scripts/run-tests.mjs` with a temporary runtime, synthetic
+  masters and serial test files. Use this wrapper for database tests.
 - `npm run test:ui`: Playwright UI regression suite through `scripts/run-ui-tests.mjs`.
 
 Top-level dependencies used by the app:
 
-- Server/export: `express`, `cors`, `csv-parse`, `exceljs`, `pdf-lib`.
+- Server/export: `express`, `cors`, `csv-parse`, `exceljs`, `jszip`, `pdf-lib`.
 - Frontend: `react`, `react-dom`, `vite`, `@vitejs/plugin-react`.
 - Testing/dev: `@playwright/test`, `concurrently`, Babel parser/traverse helpers.
 
-Known verified dependency state:
-
-- Local `npm audit`: 0 vulnerabilities after patching dev tooling.
-- Local `npm audit --omit=dev`: 0 vulnerabilities.
-- Nyx `npm audit`: 0 vulnerabilities after patching dev tooling.
-- Nyx `npm audit --omit=dev`: 0 vulnerabilities.
+Use `npm ci` with the lockfile in a clean checkout. Keep the ExcelJS dependency
+overrides covered by actual workbook tests. See Verification Results below.
 
 ## Directory Map
 
 - `server/`: Express API, auth, SQLite, invoice generation, payment, E-way logic.
 - `src/`: React app and UI components.
 - `tests/`: Playwright UI tests.
-- `scripts/`: UI test runner and support scripts.
+- `scripts/` contains the test wrappers and offline backup utility.
 - `data/templates/Invoice Temp.xlsx`: committed Excel template.
 - `data/masters/.gitkeep`: keeps the private masters folder shape.
 - `data/masters/*.csv`: private runtime masters, ignored by git.
@@ -189,55 +95,21 @@ Known verified dependency state:
 - `start-lan-server.bat`: Windows office LAN launcher.
 - `.env.example`: placeholder-only environment example.
 
-The root one-off audit files `deep_code_review*.md`, `final_audit_report.md`, and
-`scratch-search-beer.js` were removed because they were untracked scratch/review artifacts.
-
 ## Secrets And Credentials
 
-Actual secret values are intentionally not stored here.
+Nyx loads `/home/ubuntu/ewb-invoice-system-git/.env` through the `ewb-invoice`
+systemd unit. Owner `ubuntu:ubuntu` and mode `600` were verified on 15 December.
+Use the host file for authorized changes. Never print it or copy its values to
+documentation, test fixtures, command arguments, client bundles or Git.
 
-Production secret location:
-
-- Host: `nyx`
-- Path: `/home/ubuntu/ewb-invoice-system-git/.env`
-- Owner/mode verified: `ubuntu:ubuntu`, mode `600`
-- Loaded by: `/etc/systemd/system/ewb-invoice.service` through `EnvironmentFile=.../.env`
-
-Required keys:
-
-- `HOST`
-- `PORT`
-- `APP_USERNAME`
-- `APP_PASSWORD`
-- `ADMIN_PASSWORD`
-- `PAYMENT_PASSWORD`
-- `INVOICE_SERVICE_FEE`
-
-Redacted production verification from 2026-06-20:
-
-- `HOST`: set, length 9
-- `PORT`: set, length 4
-- `APP_USERNAME`: set, length 6
-- `APP_PASSWORD`: set, length 11
-- `ADMIN_PASSWORD`: set, length 24
-- `PAYMENT_PASSWORD`: set, length 24
-- `INVOICE_SERVICE_FEE`: set, length 3
-
-Local state:
-
-- No local `.env` was present during the audit.
-- `.env.example` contains placeholders only.
-
-Safe secret update procedure:
-
-1. SSH to Nyx.
-2. Edit `/home/ubuntu/ewb-invoice-system-git/.env` directly on the host.
-3. Keep file permissions at `600`.
-4. Restart with `sudo systemctl restart ewb-invoice`.
-5. Verify with `sudo systemctl is-active ewb-invoice` and `/api/health`.
-
-Never paste the secret values into this document after changing them. If an agent needs to
-record freshness, record only key presence, length, modified time, or rotation date.
+- Startup requires nonempty `APP_PASSWORD`, `ADMIN_PASSWORD` and `PAYMENT_PASSWORD`.
+  Nyx also sets `APP_USERNAME`, `HOST`, `PORT` and `INVOICE_SERVICE_FEE`.
+- Optional settings include `CORS_ORIGIN`, `JSON_BODY_LIMIT`, `EWAY_MIN_HSN_DIGITS`,
+  `INVOICE_RUNTIME_DIR`, `TLS_CERT_FILE` and `TLS_KEY_FILE`. See `server/config.js`,
+  `server/app.js` and `server/input-validation.js` for defaults.
+- After an authorized rotation, maintain mode `600`, restart the service and
+  verify both health endpoints. A restart clears sessions. Record only the
+  verification outcome. An environment file timestamp cannot prove rotation.
 
 ## Server Architecture
 
@@ -260,12 +132,13 @@ Auth and security:
 - `server/admin-session.js`: admin session, 8-hour sliding in-memory sessions.
 - `server/rate-limit.js`: in-memory rate limiting keyed by `req.ip` + path. App login
   10 attempts / 15 min, admin login 8 / 15 min, payment 5 / 15 min.
-- Express `trust proxy` is NOT set. Behind Caddy every request's `req.ip` is `127.0.0.1`,
-  so in production these limits are effectively global across all users, not per-client.
-  See Known Current Risks.
+- Express trusts loopback proxies. Caddy terminates HTTPS and forwards to the
+  local listener. API and download responses use `Cache-Control: no-store`.
+- The browser uses tab-scoped `sessionStorage` and removes legacy persistent
+  tokens on startup. The app sends `X-Invoice-Session`. Admin requests also
+  send a bearer token bound to that app session. App logout revokes both.
 - `server/secret-utils.js`: timing-safe secret comparison.
-- The formula-injection hardening in `server/excel-generator.js` (`safeExcelText`) and the
-  input validation in `server/input-validation.js` are committed and deployed.
+- Keep `safeExcelText` in `server/excel-generator.js` and field validation in `server/input-validation.js` covered by regression tests.
 
 Invoice core:
 
@@ -283,88 +156,50 @@ Frontend:
 
 - `src/App.jsx`: main app state, app login, API wrapper, navigation, invoice creation,
   history, admin panels, payment modal, E-way flows.
-- `src/invoice-utils.js`: frontend calculations and formatting helpers.
+- `src/invoice-utils.js` handles previews. `src/invoice-money.js` shares GST
+  rounding and the invoice review comparison with the server.
+- `src/hooks/useEwayReadiness.jsx` cancels superseded readiness requests.
+  `src/components/InvoiceHistory.jsx` shares desktop and mobile actions.
+- Switching views keeps the in-memory draft. Dirty drafts require confirmation
+  before replacement, reset or logout. Browser close warnings are best-effort.
+  Reload and session expiry can lose unsaved work. The save toast respects reduced motion.
 - `src/components/`: history, edit, preview, payment, admin, toast, changelog screens.
 - `src/hooks/`: E-way readiness and supporting UI hooks.
 
 ## Database And Runtime Data
 
-SQLite database path:
+The runtime root defaults to the project directory. `INVOICE_RUNTIME_DIR`
+overrides it. SQLite lives at `data/invoice-app.sqlite`. Startup enables WAL,
+foreign keys and a 5-second busy timeout. The `invoice_lines_by_invoice` index
+covers invoice number and line index.
 
-- Local: `data/invoice-app.sqlite`
-- Nyx: `/home/ubuntu/ewb-invoice-system-git/data/invoice-app.sqlite`
+| Tables | Responsibility |
+| --- | --- |
+| `buyers`, `buyer_ship_to_options`, `items` | Current masters and delivery options |
+| `invoices`, `invoice_lines` | Issued headers, payment fields and line snapshots joined by invoice number |
+| `invoice_sequences` | Next serial for each financial year |
+| `app_settings` | Migration markers, publication markers and creation receipts |
+| `eway_invoice_distances`, `eway_buyer_distances`, `eway_ambiguous_buyer_distances` | Distance lookup and ambiguity tracking |
 
-SQLite runtime settings:
+### Write safety and crash recovery
 
-- WAL mode enabled.
-- Busy timeout configured.
-- Startup migrations add missing columns/tables for older DBs.
-
-Main tables:
-
-- `buyers`
-- `buyer_ship_to_options`
-- `items`
-- `invoice_sequences`
-- `invoices`
-- `invoice_lines`
-- `app_settings`
-- `eway_invoice_distances`
-- `eway_buyer_distances`
-- `eway_ambiguous_buyer_distances`
-
-Production Nyx database snapshot from 2026-11-03:
-
-- Buyers: 8
-- Items: 27
-- Invoices: 81
-- Invoice date range: 2025-10-30 to 2026-10-31
-- Unpaid invoices: 0
-- Paid invoices: 81 (all settled at ₹120.00/invoice, total paid so far: ₹9,720.00)
-- Service fee rate: ₹120.00 (`INVOICE_SERVICE_FEE=120`)
-- Sequences: `2025-26` next serial 33, `2026-27` next serial 50
-- Generated artifacts: 81 Excel and 81 PDF files (162 files total, 100% verified)
-
-Production Nyx database snapshot from 2026-07-17:
-
-- Buyers: 8
-- Buyers missing GSTIN: 0
-- Buyers with ship-to profiles: 1
-- Items: 27
-- Invoices: 58
-- Invoice date range: 2025-10-30 to 2026-07-03
-- Unpaid invoices: 26
-- Paid invoices: 32
-- Invoice lines: 132
-- Sequences: `2025-26` next serial 33, `2026-27` next serial 27
-- Latest verified invoice: `026/2026-27`, key `026-2026-27`, date `2026-07-03`
-- Generated artifacts: 58 Excel and 58 PDF files, matching the 58 DB invoices
-
-Payment status is stored as the `is_paid` integer column on `invoices` (plus `paid_at`,
-`paid_amount`, `payment_batch_note`). There is no `payment_status` column; query `is_paid`.
-
-Earlier snapshot from 2026-06-20, kept for trend reference: 54 invoices, 22 unpaid,
-123 lines, `2026-27` next serial 23, latest `022/2026-27`. That audit also recorded
-2 buyers with ship-to profiles, 2 item categories, min/max line bags 0 / 568, min/max
-line quantity 144 / 45072, and legacy zero bag/BPB data of 75 lines across 33 historical
-invoices.
-
-Local database snapshot from 2026-06-20:
-
-- Buyers: 8
-- Items: 26
-- Invoices: 45
-- Invoice lines: 99
-- Invoice date range: 2025-10-30 to 2026-05-21
-- Unpaid invoices: 13
-- Paid invoices: 32
-- Sequences: `2025-26` next serial 33, `2026-27` next serial 14
-- Legacy zero bag/BPB data: 75 lines across 33 historical invoices
-- Generated artifacts: 45 Excel and 45 PDF files, with DB/artifact consistency verified
+1. `server/runtime-lock.js` holds a SQLite write transaction on the separate
+   `data/invoice-writer.sqlite` file for the life of the writer. A second writer
+   or backup must fail before recovery. Never remove the lock file to bypass a busy runtime.
+2. `server/invoice-mutations.js` serializes issuance, edits, deletion and payment
+   writes. `server/invoice-repository.js` supplies shared transaction and invoice
+   number helpers. Startup awaits database initialization before listening.
+3. `server/invoice-publication.js` journals staged files under
+   `data/invoice-publications/`. Recovery restores prior files for uncommitted
+   changes and finishes cleanup for committed changes. Keep manifests and backups
+   together. Never manually clear a pending journal.
+4. Startup can run migrations and targeted Excel repairs. Treat starting the
+   application against any existing runtime as a write operation. Inspect pending
+   work and check backup integrity before an approved production restart.
 
 ## Invoice Rules
 
-Source of truth: `server/invoice-rules.js`.
+See `server/invoice-rules.js`, `server/invoice-core.js` and `src/invoice-money.js`.
 
 Financial year:
 
@@ -376,7 +211,7 @@ Financial year:
 Line calculation:
 
 - `bags` must be finite and greater than zero for new invoices.
-- Current local source also caps `bags` at `100000`.
+- Maximum 8 lines and 100,000 bags per line. Pack size must be a positive integer.
 - `quantity = bags * bottles_per_bag`
 - `taxable_rate = gross_rate - non_taxable_rate`
 - `amount = quantity * gross_rate`
@@ -391,337 +226,204 @@ Totals:
 - `taxable_after_gst = taxable_value + cgst + sgst`
 - `total = non_taxable_value + taxable_after_gst`
 
-Important history behavior:
+Round each GST component separately to paise using `gstComponent`. For example,
+a taxable amount of 26.50 produces 2.39 CGST and 2.39 SGST, for a total of 31.28.
+Do not recalculate an unchanged historical tax snapshot. Billing that requires
+IGST review must not silently use the local tax split.
 
-- Historical invoices keep saved line snapshots and totals.
-- Preview should use saved lines/totals where available, not recalculate from current masters.
-- Legacy zero-bag/BPB rows exist and must remain readable.
+### Review, retries and historical edits
+
+- Creation uses a stable `requestId` and the reviewed payload. Retry the same
+  request after a lost response. A changed or deleted receipt conflicts.
+- The server compares buyer, destination, item code, description, HSN, rates,
+  pack size, quantity and totals with the review. On a stale review, refresh
+  the masters and have the operator inspect the invoice before resubmitting.
+- Edits and latest-only deletion require the saved revision. Payment marking
+  requires the payment password and reviewed batch revision. A stale revision
+  must fail even if a replacement has the same number or fee.
+- Preserve the original financial year on edits. A successful month change
+  retires the old files. Use saved line indices to distinguish duplicate items.
+  Changed quantities use the original pack and price. Added or replaced lines
+  use the current master. Never invent a missing legacy pack size.
+- Billing and shipping snapshots are historical. A legacy address filled from
+  the master during migration cannot reconstruct facts that were never stored.
+- Preview saved lines and totals from the issued snapshot. Keep legacy
+  zero-bag and zero-pack rows readable.
 
 ## API Surface
 
-Core route groups in `server/app.js`:
+`server/app.js` defines these routes relative to `/api`. Check the route
+middleware when changing permissions.
 
-- App auth: login, session checks.
-- Admin auth: admin login and protected master-data operations.
-- Invoice: generate, history, draft/edit read, delete latest, downloads.
-- Payment: payment summary and paid marking protected by payment password/session.
-- Masters: buyers, items, ship-to profiles.
-- E-way: readiness, distance overrides, bulk JSON export.
-- Health/static: health check, Vite build output.
+| Access | Routes |
+| --- | --- |
+| Public | `GET /health`, `POST /auth/login` |
+| App session | `GET /auth/session`, `POST /auth/logout`, `GET /masters`, `POST /admin/login` |
+| App and admin sessions | `GET /admin/session`, `POST /admin/logout`, buyer and item list/create/update/delete |
+| App session | `POST /invoices/generate`, `GET /invoices/history`, `GET` or `DELETE /invoices/:invoiceKey` |
+| App session and payment confirmation | `POST /invoices/mark-paid` |
+| App session | `GET /eway/readiness`, `GET /eway/invoices/:invoiceKey/bulk-json` |
 
-Download routes must sanitize header filenames and only serve expected generated files.
+Protected Excel and PDF downloads use `/downloads/excel/` and `/downloads/pdf/`
+outside the API prefix. History supports server-side search, offset and limit.
+The UI requests 50 records per page.
 
 ## Excel And PDF Output
 
-Template:
-
-- `data/templates/Invoice Temp.xlsx`
-- Worksheet: `Temp`
-- Local verification: row count 37, column count 10, portrait, paper size 9, fit-to-page,
-  zoom 115.
-
-Excel generator:
-
-- Writes invoice metadata, buyer, ship-to, GSTIN, vehicle, line rows, totals.
-- Clears/writes item rows 13 through 20.
-- Uses template styling and number formats.
-- Current local hardening protects Excel text fields against formula injection.
-
-PDF generator:
-
-- Pure vector PDF from `pdf-lib`.
-- Does not use Puppeteer.
-- Stores generated PDFs under `generated/pdf/<financial-year>/<mm-MonthName>/`.
-
-Artifact layout:
-
-- Excel: `generated/excel/<financial-year>/<mm-MonthName>/`
-- PDF: `generated/pdf/<financial-year>/<mm-MonthName>/`
-
-Production artifact verification from 2026-06-20:
-
-- No missing Excel files for DB invoices.
-- No missing PDF files for DB invoices.
-- No orphan Excel/PDF artifacts detected.
-- XLSX files passed zip/workbook open checks.
-- PDF marker checks passed.
+- Use the tracked `data/templates/Invoice Temp.xlsx` template. ExcelJS writes
+  item rows 13–20, formulas and cached values. Test fully taxable and mixed
+  invoices, zero non-taxable rates, formula injection and rounding.
+- `server/repair-excel.js` checks arithmetic and old formula markers before
+  rewriting affected workbooks. Never run it as a diagnostic on production.
+- `server/pdf-generator.js` uses Helvetica and WinAnsi. Supported accents are
+  retained and the rupee sign prints as `Rs.`. Unsupported characters, including
+  Devanagari, stop publication with a Unicode code point. Keep legal names intact.
+  `server/invoice-formatting.js` spells out large crore totals and paise.
+- New saves and historical regeneration stage both files before publication.
+  If PDF rendering fails, existing Excel and PDF files must remain unchanged.
+- Expected paths are `generated/excel/<FY>/<MM-MonthName>/<invoiceKey>.xlsx`
+  and `generated/pdf/<FY>/<MM-MonthName>/<invoiceKey>.pdf`.
 
 ## E-way Behavior
 
-Source of truth: `server/eway-core.js`.
-
-Behavior:
-
-- Uses supplier defaults in code.
-- Reads invoice, buyer, ship-to, line, and distance data from SQLite.
-- Computes readiness for E-way export.
-- Supports invoice-level and buyer-level distance overrides.
-- Tracks ambiguous buyer distances separately.
-- Exports bulk JSON for eligible invoices.
-- Supports bill-to/ship-to transport behavior and state/destination extraction.
-
-Current caveat:
-
-- `server/eway-core.js` opens its own SQLite connection. If lock contention appears,
-  consider sharing a connection or applying equivalent busy-timeout handling there.
+- `server/eway-core.js` normally shares the initialized SQLite connection.
+  The standalone fallback uses a 5-second busy timeout and closes after use.
+- Repeat `key` on the readiness request for the current page and the open
+  saved invoice, up to 51 keys. The summary covers the matching records.
+  Omitting the key filter returns the entire archive for legacy callers.
+- Bulk format `1.1.1026` emits each saved line once. `totalValue` carries the
+  taxable amount, `OthValue` the non-taxable amount and `totInvValue` the
+  issued total. Check saved GST, destination, product details and line totals.
+- The implementation blocks future dates and dates older than 180 days.
+  HSN accepts nonzero 4-, 6- or 8-digit codes subject to the configured
+  minimum of 4 or 6. Nyx uses the default minimum of 4. This is format
+  validation. Classification and portal acceptance require separate verification.
+- Respect bill-to and ship-to differences and ambiguous routes. Manual distance
+  must be 1–4,000 km. Pass the matching distance revision and refresh stale data.
+  Recheck the official NIC references linked from README before changing rules.
 
 ## Nyx Production Deployment
 
-Production host:
+Verified on 15 December 2026. Treat these as observations at that time.
 
-- SSH alias: `nyx`
-- Hostname verified: `nyx`
-- App directory: `/home/ubuntu/ewb-invoice-system-git`
-- Public URL: `https://invoice.yashbottles.in`
-- Process manager: systemd service `ewb-invoice`
-- Reverse proxy: Caddy
+| Setting | Observed value |
+| --- | --- |
+| SSH alias and checkout | `nyx`, `/home/ubuntu/ewb-invoice-system-git` |
+| Release | `main` at `39ee1cc`, version `0.3.21` |
+| Runtime | Node `22.23.4`, npm `10.9.9` |
+| Services | `ewb-invoice` and `caddy` active under systemd |
+| Traffic | `https://invoice.yashbottles.in` through Caddy to `127.0.0.1:5000` |
+| Health | Loopback and public `/api/health` returned HTTP 200 with SQLite ready |
 
-Production git state from 2026-07-17:
-
-- Branch: `main`
-- Remote tracking: `origin/main`
-- Working tree: clean
-- Commit: `b43090f`, subject `Release v0.3.5 dev audit cleanup`
-- Local and Nyx are on the same commit. The v0.3.4/v0.3.5 UX and hardening work described
-  elsewhere in this file as "not deployed yet" has since been released. There is no
-  deployment drift as of this audit.
-
-Production runtime:
-
-- Node: `v22.22.2`
-- App version: `0.3.5`
-- App command: `/usr/bin/node server/index.js`
-- App listens on: `127.0.0.1:5000`
-- Caddy listens on: ports 80 and 443
-- Loopback and public `/api/health` both returned `{"ok":true,"storage":"sqlite"}`.
-- Public health responded in about 0.16s with HTTP 200.
-
-systemd:
-
-- Service: `ewb-invoice`
-- State verified active/running, continuously up since 2026-06-19.
-- Restart count verified as 0.
-- Resident memory about 95 MB.
-- Unit uses `EnvironmentFile=/home/ubuntu/ewb-invoice-system-git/.env`.
-- No warning-or-worse journal entries in the last 7 days.
-
-Caddy:
-
-- Caddyfile route: `152.67.2.68.nip.io, invoice.yashbottles.in`
-- Compression: `encode zstd gzip` enabled and verified (returns zstd / gzip depending on client `Accept-Encoding`).
-- Reverse proxy target: `127.0.0.1:5000`
-- Service verified active and reload validated.
-
-Host resources from 2026-11-03:
-
-- Root disk: 58G total, 9.8G used, 49G available, 17 percent used.
-- Memory: 11Gi total, 391Mi used, 8.5Gi free, 11Gi available.
-- Swap: none.
-- The invoice app is running cleanly under systemd (PID 830, ~113 MiB resident).
+Read-only checks from Nyx include `git status --short --branch`,
+`git rev-parse --short HEAD`, `systemctl is-active ewb-invoice caddy`,
+`curl -fsS http://127.0.0.1:5000/api/health` and
+`curl -fsS https://invoice.yashbottles.in/api/health`. A healthy endpoint
+alone cannot confirm which frontend bundle is being served.
 
 ## Deployment Flow
 
-Windows deploy script:
+Deploy only with separate authorization. The approved 0.3.21 cutover is complete.
+Do not rerun a deployment to verify it.
 
-- `deploy-nyx.ps1`
-- Optional `-Push` first runs `git push`.
-- Remote flow runs on `nyx`.
+1. Read `README.md`, inspect both Git workspaces and verify the intended release.
+   Update both package manifests and the in-app changelog for user-facing releases.
+   Keep private runtime files and local tooling out of the commit.
+2. Run a clean install, tests, build and Playwright using synthetic fixtures.
+   Check the exact Git tree and pinned remote revision. Plan downtime and rollback.
+3. Inspect startup migration markers, journal state and possible workbook repairs
+   before stopping the service. Stop if unapproved changes are predicted.
+4. Pause writers, create a fresh backup and verify its database, masters and files
+   before applying the release. See the backup section below.
+5. Verify service readiness, public HTTPS, served version, unauthenticated access
+   controls and business-data equality. Avoid live invoice writes as smoke tests.
 
-Remote deployment steps:
+**Script behavior.** `deploy-nyx.ps1` requires clean Git status, runs local checks,
+optionally pushes with `-Push`, and verifies the fetched revision. It stops the
+service for the backup and requests a restart on backup failure. It starts the
+previous service again before fast-forwarding and running the remote install,
+build and tests. It then restarts the service and checks loopback health.
+It does not automatically roll back a failed release or verify data equality.
 
-1. Verify private master CSV files exist.
-2. Create `/home/ubuntu/ewb-private-backups/masters/pre-deploy-<timestamp>`.
-3. Copy master CSV files into the backup directory.
-4. If SQLite DB exists, run `sqlite3 ".backup"` into the same backup directory.
-5. `git fetch`, `git checkout main`, and `git pull --ff-only origin main`.
-6. Ensure master CSV files still exist.
-7. Run `npm ci`.
-8. Run `npm run build`.
-9. Source `.env`.
-10. Run `node --test`.
-11. Restart `ewb-invoice`.
-12. Verify service active.
-
-Important:
-
-- As of 2026-07-17 the local tree is clean and Nyx matches it at commit `b43090f` (v0.3.5).
-  The hardening work that an earlier version of this file described as undeployed has
-  shipped.
-- Still do not assume production has local uncommitted code until deployed. Verify with
-  `git status` locally and `git log --oneline -1` on Nyx rather than trusting this file.
+**0.3.21 cutover.** The release used a separate staged Linux build and tests
+before downtime. The previous build was retained for rollback. The service
+remained stopped through backup verification and code activation. The approved
+technical changes were the invoice-line index and a separate writer-lock file.
+Do not roll back a database or overwrite invoices as part of a code rollback.
 
 ## Backups And Google Drive Sync
 
-Verified scripts on Nyx:
+The verified release snapshot is under
+`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261215-073650-39ee1cc/`.
+The completion marker was rechecked on 15 December. Preserve prior backups.
 
-- `/home/ubuntu/backup-ewb.sh`
-- `/home/ubuntu/bin/sync-generated-to-gdrive.sh`
-- `/home/ubuntu/bin/watch-generated-and-sync.sh`
-
-Verified services/timers, with their systemd scope:
-
-The Google Drive sync units are **user units owned by `ubuntu`**, not system units. Inspect
-them with `systemctl --user`, not plain `systemctl`. A plain `systemctl is-active
-generated-gdrive-watch.service` reports `inactive` and `systemctl status` reports
-`Unit ... could not be found` even while the units are healthy. Do not read that as an
-outage.
-
-- `generated-gdrive-watch.service` (user scope): active/running.
-- `generated-gdrive-sync.timer` (user scope): active/waiting, hourly fallback.
-- `generated-gdrive-sync.service` (user scope): oneshot, inactive/dead between runs, which
-  is its normal resting state.
-- `ewb-backup.timer` and `ewb-backup.service` (system scope, `/etc/systemd/system/`): daily
-  backup at 02:30 UTC. Query these with plain `systemctl`.
-
-Verified behavior:
-
-- `watch-generated-and-sync.sh` uses `inotifywait` with debounce.
-- `sync-generated-to-gdrive.sh` uses `rclone copy` with flock locking.
-- Destination remote path: `gdrive:Backups/Yash Bottles/generated`.
-- Backup script uses SQLite `.backup` and archives masters/templates/generated data.
-- Daily backups are written to `/home/ubuntu/backups/ewb/<YYYYMMDD-HHMMSS>/`.
-- `/home/ubuntu/ewb-private-backups/masters/` holds the pre-deploy master CSV backups
-  created by `deploy-nyx.ps1`. It is a separate location from the daily backups above.
-
-Verified on 2026-07-17:
-
-- Hourly gdrive sync ran cleanly at 10:15, 11:16, and 12:17 UTC.
-- `gdrive:Backups/Yash Bottles/generated/pdf` contains `2025-26/` and `2026-27/`.
-- Daily backup ran successfully at 02:30 UTC and wrote `/home/ubuntu/backups/ewb/20260717-023004`.
-- Daily backups have no retention/pruning policy and accumulate indefinitely. Root disk was
-  at 24 percent, so this is not urgent, but pruning is a sensible follow-up.
+- With all writers stopped, `node scripts/backup.mjs RUNTIME NEW_BACKUP_DIR`
+  requires a fresh destination under an existing parent outside the runtime.
+  It takes the writer lock, refuses pending publications and creates a SQLite
+  snapshot with integrity and foreign-key checks, both CSVs and `generated.tar.gz`.
+  Only a completed run writes `COMPLETE`. Verify contents independently.
+- For an authorized restore drill, use a new isolated runtime, matching release
+  and template. Place SQLite under `data/`, the CSVs under `data/masters/` and
+  extract the archive at the runtime root. Use synthetic data for routine tests.
+  Never point restoration commands at an existing production directory.
+- The separate daily backup uses `ewb-backup.timer` and `ewb-backup.service`
+  in system scope, with `/home/ubuntu/backup-ewb.sh` and
+  `/home/ubuntu/backups/ewb/`. The timer was active and its next run was
+  scheduled for 02:30 UTC on 16 December 2026.
+- Google Drive sync runs under the `ubuntu` user. Check
+  `systemctl --user is-active generated-gdrive-watch.service generated-gdrive-sync.timer`.
+  Both were active. The last reported result of `generated-gdrive-sync.service`
+  was success. The scripts are `/home/ubuntu/bin/watch-generated-and-sync.sh`
+  and `/home/ubuntu/bin/sync-generated-to-gdrive.sh`. A successful unit result
+  does not establish that every remote file matches. Cloud contents and
+  retention were not reverified at cutover.
 
 ## Local Office LAN Launcher
 
-File: `start-lan-server.bat`.
-
-Behavior:
-
-- Defaults `PORT=5000`, `HOST=0.0.0.0`, `KEEP_AWAKE=1`.
-- Prompts for missing app/admin/payment passwords.
-- Defaults app username in source, but credentials should still be treated as private.
-- Installs dependencies if `node_modules` is missing.
-- Builds frontend before start.
-- Can continue with an existing build if build fails and `dist/index.html` exists.
-- Prints local and Wi-Fi URLs.
-- Starts a keep-awake helper while the server runs.
+`start-lan-server.bat` defaults to loopback HTTP on port 5000. For direct LAN
+HTTPS set both `TLS_CERT_FILE` and `TLS_KEY_FILE` to trusted PEM files outside
+the checkout. With both set, the launcher defaults to `0.0.0.0`. Use the
+hostname or IP covered by the certificate. The launcher leaves occupied ports
+alone and tries a fallback port. The writer lock still permits one server per
+runtime. On Nyx, keep the backend on loopback behind Caddy.
 
 ## Verification Results
 
-Local verification from 2026-06-20:
+Release evidence from 15 December 2026, before this documentation update.
 
-- `npm test`: passed, 36 tests across 17 suites.
-- `npm run build`: passed.
-- `npm run test:ui`: passed, 12 Playwright tests.
-- UI test command exited 0, but Windows/Node printed a `UV_HANDLE_CLOSING` assertion after
-  successful completion. Treat this as a runner/platform cleanup issue unless behavior changes.
-- Local DB and generated artifacts had exact consistency.
+| Check | Result |
+| --- | --- |
+| Clean local archive | 98 automated checks passed, 36 Playwright checks passed, build passed |
+| Dependency audit | Clean install reported zero known vulnerabilities at release time |
+| Staged Nyx release | 98 automated checks passed and Linux build passed |
+| Production comparison | All 10 business tables matched the offline snapshot, including 89 invoices and 193 lines |
+| Files | Both master CSVs, 89 Excel workbooks and 89 PDFs matched byte-for-byte |
+| Access | Public health, page and frontend bundle returned 200. Anonymous session check returned 401 |
 
-Production verification from 2026-06-20:
+These counts are a cutover snapshot. Never use them as a target for current data.
 
-- `systemctl is-active ewb-invoice`: active.
-- `systemctl is-active caddy`: active.
-- Loopback `/api/health`: ok.
-- Public `/api/health`: ok.
-- Caddy config validation: passed.
-- `npm audit --omit=dev`: 0 vulnerabilities.
-- Generated artifacts and DB invoice records matched exactly.
+### Regression checks by area
 
-Local verification from 2026-07-17:
+- `server/financial-integrity.test.js` checks GST ties, amounts in words, retries
+  and saved values. `server/release-integrity.test.js` checks review conflicts,
+  API edits, migrations and recovery.
+- `server/invoice-safety.test.js` covers failed publication, historical file
+  preservation and deletion. `server/runtime-safety.test.js` covers the writer
+  lock, crash restart and synthetic backup restoration.
+- `server/eway-export.test.js` checks export rules and scoped readiness.
+  `tests/ui/invoice-roundtrip.spec.js` exercises the real API in isolation.
+  `tests/ui/invoice-workspace.spec.js` covers drafts, history and mobile layouts.
 
-- `npm test`: passed, 36 tests across 17 suites, 0 failures.
+## Known Limits
 
-Production verification from 2026-07-17:
-
-- `systemctl is-active ewb-invoice`: active.
-- `systemctl is-active caddy`: active.
-- Loopback `/api/health`: ok.
-- Public `https://invoice.yashbottles.in/api/health`: HTTP 200, ok, about 0.16s.
-- `npm audit --omit=dev`: 0 vulnerabilities.
-- Generated artifacts and DB invoice records matched exactly at 58/58/58.
-- Daily backup and hourly Google Drive sync both verified running.
-
-Local verification from 2026-11-03:
-
-- `npm test`: passed, 49 tests across 17 suites, 0 failures.
-
-Production verification from 2026-11-03:
-
-- `systemctl is-active ewb-invoice`: active.
-- `systemctl is-active caddy`: active.
-- `systemctl --user is-active generated-gdrive-watch.service`: active.
-- `systemctl --user is-active generated-gdrive-sync.timer`: active.
-- Loopback `/api/health`: ok.
-- Public `https://invoice.yashbottles.in/api/health`: HTTP 200.
-- Caddy compression: `encode zstd gzip` enabled in `/etc/caddy/Caddyfile`; verified `content-encoding: zstd` and `content-encoding: gzip` returned properly.
-- Generated artifacts and DB invoice records: 81 DB invoices (32 in 2025-26, 49 in 2026-27), 81 Excel files, 81 PDF files (162 artifacts verified).
-- Daily backup verified running (`20261103-023020`), with 14-day retention pruning.
-- Hourly Google Drive sync verified running cleanly (`Checks: 162/162, 100%`).
-
-## Known Current Risks And Follow-Ups
-
-- Raw secret values must not be written into docs or commits.
-- Host memory pressure is the main live risk. Nyx has 11Gi RAM, no swap, and roughly 2.1Gi
-  available, because a co-tenant Paper Minecraft server pins an 8G JVM heap. The invoice app
-  is small and stable, but under a memory spike the kernel OOM killer could select it.
-  Suggested mitigations, not yet applied: add a 2-4G swapfile, and set
-  `OOMScoreAdjust=-500` in the `[Service]` section of `/etc/systemd/system/ewb-invoice.service`
-  so the invoice app is chosen last.
-- Daily backups in `/home/ubuntu/backups/ewb/` have no retention policy and grow without
-  bound. Disk is at 24 percent, so this is a follow-up rather than an emergency.
-- Backup restores have not been drilled. Backups are verified to exist and to open, but a
-  practice restore into a temp path would confirm real recoverability.
-- Sessions and rate limits are in-memory and reset on restart, so every deploy logs users
-  out. Acceptable for a small office user base; revisit only if it becomes annoying.
-- `trust proxy` is not set in `server/app.js`, so behind Caddy the rate limiters see every
-  client as `127.0.0.1`. Brute-force protection still works (it is stricter than intended),
-  but 10 bad login attempts from anyone lock ALL users out of app login for 15 minutes.
-  Fix is one line, `app.set('trust proxy', 'loopback')`, plus a test.
-- `server/eway-core.js` opens its own short-lived SQLite connections per request and does
-  not set `busy_timeout` on them (the main connection sets 5000 ms). Concurrent writes
-  could surface SQLITE_BUSY errors on E-way endpoints.
-- The E-way routes and `/api/invoices/mark-paid` do not `await dbReady` before touching the
-  database. A request in the first moments after process start could hit an uninitialized
-  handle. All other API routes await it.
-- Server-side, editing an invoice allows an invoice-date change within the same financial
-  year; artifacts are then written under the new month folder and the old month's files are
-  not deleted. The UI currently prevents this by disabling the date field while editing, so
-  the gap is reachable only via direct API calls.
-- `src/App.jsx` (about 1350 lines) and `src/App.css` are large and would benefit from careful
-  extraction over time.
-- No React error boundary exists.
-- Tokens are stored in `localStorage`.
-- Some invoice sequence logic is intentionally conservative, but any change around generation
-  and DB writes needs careful tests.
-- Minor frontend nits found in the 2026-07-17 audit: `InvoicePreviewModal` and
-  `readInvoiceDraft` key lines by item code, so an invoice with the same item on two lines
-  would produce duplicate React keys; loading a legacy zero-bag line for edit silently
-  defaults bags to 1 when the description regex cannot reconstruct it; and the live preview
-  math skips the server's per-line rounding, so paise-level display drift is possible.
-- Avoid broad refactors unless the user explicitly asks.
-
-Stale claims removed from this list after the 2026-07-17 code audit, kept here so future
-agents do not re-add them: `InvoicePreviewModal` now uses the `useModalTrap` focus trap;
-`.delete-modal-detail` now uses `var(--ink)` which is defined in `src/index.css`;
-`ewayDistanceOverrides` IS used (it backs the manual distance-entry inputs in
-`useEwayReadiness`); no hardcoded buyer codes exist in frontend E-way warnings (the only
-hardcoded location logic is the server-side `MIDC LONAND` distance default in
-`eway-core.js`).
-
-## Git State At Audit Time
-
-As of 2026-07-17:
-
-- Local branch: `main`, tracking `origin/main`.
-- Local working tree: clean.
-- Local commit: `b43090f`, `Release v0.3.5 dev audit cleanup`.
-- Nyx commit: `b43090f`, working tree clean. Local and production are in sync.
-
-The modified and untracked files listed here in the 2026-06-20 audit, including
-`server/input-validation.js` and this file itself, have all since been committed.
-
-If a future audit finds an unexpectedly dirty tree, do not revert user or prior-agent
-changes just to get a clean tree. Work with them.
+- Full Indic script rendering requires compatible fonts and text shaping.
+- NIC portal submission, physical device testing and screen-reader testing
+  were outside the release verification. Production checks avoided live issuance.
+- The restore drill used synthetic data. The production backup was compared
+  directly with live records and files without restoring over production.
+- Sessions and rate limits reset on restart. Users need to sign in again.
+- The audit previously observed an intermittent test-port failure. It did not
+  recur in the final release checks. Preserve assertions if investigating it.
 
 ## Agent Operating Notes
 
@@ -732,5 +434,5 @@ changes just to get a clean tree. Work with them.
 - Use `apply_patch` for manual edits.
 - Do not delete runtime data, generated invoices, backups, or private masters.
 - If changing production, inspect Nyx live state first and preserve backups.
-- If asked for "latest passwords", document only secret locations, keys, freshness, lengths,
-  and rotation procedure unless the user explicitly asks to rotate them on the host.
+- For credential checks, report key presence, location, permissions and check
+  date only. A rotation requires explicit authorization. Never publish values.
