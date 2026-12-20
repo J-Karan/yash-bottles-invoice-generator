@@ -1,0 +1,4 @@
+interface:
+  display_name: "EWB Invoice Regression"
+  short_description: "Check invoice saves, history, files and E-way exports"
+  default_prompt: "Use $ewb-invoice-regression to verify this change against the invoice workflow."

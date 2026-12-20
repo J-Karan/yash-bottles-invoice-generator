@@ -19,3 +19,6 @@ playwright-report/
 secrets.md
 .DS_Store
 Thumbs.db
+.codex/
+.commandcode/
+invoice-app-security-audit.md
