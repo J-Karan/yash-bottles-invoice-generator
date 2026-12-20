@@ -1,13 +1,17 @@
 # EWB Invoice System - AI Agent Handoff
 
-Last updated: 2026-12-15 IST.
+Last updated: 2026-12-20 IST.
 
 ## Start here
 
-**0.3.21 is deployed.** On 15 December 2026, local `main`, `origin/main` and Nyx
-all pointed to `39ee1cc`. The preceding release was `0.3.20` at `77ee7dc`.
-The audit and implementation stages through 4G are complete. No follow-up
-deployment is pending. Check the live revision again before relying on this snapshot.
+**0.3.22 is deployed.** On 20 December 2026, local `main`, `origin/main` and Nyx
+all pointed at `726b3a6`. It applies the security-audit fixes F-3, F-4, F-5,
+F-6 and the Express part of F-7 from `invoice-app-security-audit.md` (kept
+Git-ignored locally): `/api/health` no longer reports the storage engine,
+unknown paths return real 404s, 429 responses carry `Retry-After`, and
+credential comparison no longer short-circuits on the username. The preceding
+release was `0.3.21` at `39ee1cc`. Check the live revision again before
+relying on this snapshot.
 
 Read this file, `README.md`, `package.json` and the affected source. Prefer the
 current implementation when they differ. The in-app release history lives in
@@ -304,16 +308,18 @@ The UI requests 50 records per page.
 
 ## Nyx Production Deployment
 
-Verified on 15 December 2026. Treat these as observations at that time.
+Verified on 20 December 2026 after the 0.3.22 cutover. Treat these as
+observations at that time.
 
 | Setting | Observed value |
 | --- | --- |
 | SSH alias and checkout | `nyx`, `/home/ubuntu/ewb-invoice-system-git` |
-| Release | `main` at `39ee1cc`, version `0.3.21` |
+| Release | `main` at `726b3a6`, version `0.3.22` |
 | Runtime | Node `22.23.4`, npm `10.9.9` |
 | Services | `ewb-invoice` and `caddy` active under systemd |
 | Traffic | `https://invoice.yashbottles.in` through Caddy to `127.0.0.1:5000` |
-| Health | Loopback and public `/api/health` returned HTTP 200 with SQLite ready |
+| Health | Loopback and public `/api/health` returned HTTP 200 with `{ "ok": true }` |
+| Caddy | `/etc/caddy/Caddyfile` adds `header -Via` and explicit port-80 redirects to the canonical HTTPS host; prior config kept at `Caddyfile.bak-20261220` |
 
 Read-only checks from Nyx include `git status --short --branch`,
 `git rev-parse --short HEAD`, `systemctl is-active ewb-invoice caddy`,
@@ -354,8 +360,9 @@ Do not roll back a database or overwrite invoices as part of a code rollback.
 ## Backups And Google Drive Sync
 
 The verified release snapshot is under
-`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261215-073650-39ee1cc/`.
-The completion marker was rechecked on 15 December. Preserve prior backups.
+`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261220-095147/`
+(0.3.22 cutover). The completion marker was rechecked on 20 December.
+Preserve prior backups.
 
 - With all writers stopped, `node scripts/backup.mjs RUNTIME NEW_BACKUP_DIR`
   requires a fresh destination under an existing parent outside the runtime.
