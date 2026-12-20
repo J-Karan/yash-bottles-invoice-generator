@@ -4,16 +4,14 @@ Last updated: 2026-12-20 IST.
 
 ## Start here
 
-**0.3.23 is deployed.** On 20 December 2026, local `main`, `origin/main` and Nyx
-all pointed at `8ab4a8c`. It adds Pass 2 security-audit fixes N-1 through N-6
-from `invoice-app-security-audit.md` (kept Git-ignored locally): case-insensitive
-`Cache-Control: no-store` on `/api` and `/downloads`, production-only default
-`CORS_ORIGIN`, JSON 404 for unknown paths across all HTTP methods, strict string
-checks on login credentials, `encodeURIComponent` on admin buyer/item URLs,
-`Content-Disposition: attachment` and `index: false` on protected downloads, and
-`Cross-Origin-Resource-Policy`/`Cross-Origin-Opener-Policy: same-origin`. The
-preceding release was `0.3.22` at `726b3a6`. Check the live revision again before
-relying on this snapshot.
+**0.3.24 is deployed.** On 20 December 2026, local `main`, `origin/main` and Nyx
+all pointed at `e4ceed3`. It modernizes Node.js built-in imports to `node:`
+specifiers, replaces `fileURLToPath(import.meta.url)` path helpers with
+`import.meta.filename`/`import.meta.dirname`, and updates `express` (`4.22.3`),
+`jszip` (`3.10.2`), `vite` (`8.4.4`), `@vitejs/plugin-react` (`6.3.1`), and
+`@playwright/test` (`1.66.1`, resolving the Node 26 `[DEP0205]`
+`module.register()` deprecation warning). The preceding release was `0.3.23`
+at `8ab4a8c`. Check the live revision again before relying on this snapshot.
 
 Read this file, `README.md`, `package.json` and the affected source. Prefer the
 current implementation when they differ. The in-app release history lives in
@@ -60,7 +58,7 @@ Core behavior:
 Package:
 
 - Name: `invoice-web-app`
-- Version: `0.3.23`
+- Version: `0.3.24`
 - Module type: ESM
 - Required Node engine: `>=22.13.0`
 
@@ -316,7 +314,7 @@ observations at that time.
 | Setting | Observed value |
 | --- | --- |
 | SSH alias and checkout | `nyx`, `/home/ubuntu/ewb-invoice-system-git` |
-| Release | `main` at `8ab4a8c`, version `0.3.23` |
+| Release | `main` at `e4ceed3`, version `0.3.24` |
 | Runtime | Node `22.23.4`, npm `10.9.9` |
 | Services | `ewb-invoice` and `caddy` active under systemd |
 | Traffic | `https://invoice.yashbottles.in` through Caddy to `127.0.0.1:5000` |
@@ -362,8 +360,8 @@ Do not roll back a database or overwrite invoices as part of a code rollback.
 ## Backups And Google Drive Sync
 
 The verified release snapshot is under
-`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261220-101345/`
-(0.3.23 cutover). The completion marker was verified on 20 December.
+`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261220-103154/`
+(0.3.24 cutover). The completion marker was verified on 20 December.
 Preserve prior backups.
 
 - With all writers stopped, `node scripts/backup.mjs RUNTIME NEW_BACKUP_DIR`
