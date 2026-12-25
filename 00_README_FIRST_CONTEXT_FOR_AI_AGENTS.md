@@ -4,14 +4,13 @@ Last updated: 2026-12-20 IST.
 
 ## Start here
 
-**0.3.24 is deployed.** On 20 December 2026, local `main`, `origin/main` and Nyx
-all pointed at `e4ceed3`. It modernizes Node.js built-in imports to `node:`
-specifiers, replaces `fileURLToPath(import.meta.url)` path helpers with
-`import.meta.filename`/`import.meta.dirname`, and updates `express` (`4.22.3`),
-`jszip` (`3.10.2`), `vite` (`8.4.4`), `@vitejs/plugin-react` (`6.3.1`), and
-`@playwright/test` (`1.66.1`, resolving the Node 26 `[DEP0205]`
-`module.register()` deprecation warning). The preceding release was `0.3.23`
-at `8ab4a8c`. Check the live revision again before relying on this snapshot.
+**0.3.25 is deployed.** On 25 December 2026, local `main`, `origin/main` and Nyx
+all pointed at `758ea56`. It adds an optional read-only account configured via
+`READONLY_USERNAME` and `READONLY_PASSWORD` (both set in Nyx's `.env`, mode
+`600`). Read-only sessions use a default-deny API allowlist, cannot escalate to
+admin or payment actions, and render a history-only UI with Preview, Excel, PDF
+and E-way JSON downloads. The preceding release was `0.3.24` at `e4ceed3`.
+Check the live revision again before relying on this snapshot.
 
 Read this file, `README.md`, `package.json` and the affected source. Prefer the
 current implementation when they differ. The in-app release history lives in
@@ -58,7 +57,7 @@ Core behavior:
 Package:
 
 - Name: `invoice-web-app`
-- Version: `0.3.24`
+- Version: `0.3.25`
 - Module type: ESM
 - Required Node engine: `>=22.13.0`
 
@@ -109,7 +108,9 @@ documentation, test fixtures, command arguments, client bundles or Git.
 - Startup requires nonempty `APP_PASSWORD`, `ADMIN_PASSWORD` and `PAYMENT_PASSWORD`.
   Nyx also sets `APP_USERNAME`, `HOST`, `PORT` and `INVOICE_SERVICE_FEE`.
 - Optional settings include `CORS_ORIGIN`, `JSON_BODY_LIMIT`, `EWAY_MIN_HSN_DIGITS`,
-  `INVOICE_RUNTIME_DIR`, `TLS_CERT_FILE` and `TLS_KEY_FILE`. See `server/config.js`,
+  `INVOICE_RUNTIME_DIR`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, and the paired
+  `READONLY_USERNAME`/`READONLY_PASSWORD` (both must be set together and
+  `READONLY_USERNAME` must differ from `APP_USERNAME`). See `server/config.js`,
   `server/app.js` and `server/input-validation.js` for defaults.
 - After an authorized rotation, maintain mode `600`, restart the service and
   verify both health endpoints. A restart clears sessions. Record only the
@@ -314,7 +315,7 @@ observations at that time.
 | Setting | Observed value |
 | --- | --- |
 | SSH alias and checkout | `nyx`, `/home/ubuntu/ewb-invoice-system-git` |
-| Release | `main` at `e4ceed3`, version `0.3.24` |
+| Release | `main` at `758ea56`, version `0.3.25` |
 | Runtime | Node `22.23.4`, npm `10.9.9` |
 | Services | `ewb-invoice` and `caddy` active under systemd |
 | Traffic | `https://invoice.yashbottles.in` through Caddy to `127.0.0.1:5000` |
@@ -360,8 +361,8 @@ Do not roll back a database or overwrite invoices as part of a code rollback.
 ## Backups And Google Drive Sync
 
 The verified release snapshot is under
-`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261220-103154/`
-(0.3.24 cutover). The completion marker was verified on 20 December.
+`/home/ubuntu/ewb-private-backups/masters/pre-deploy-20261225-141610/`
+(0.3.25 cutover). The completion marker was verified on 25 December.
 Preserve prior backups.
 
 - With all writers stopped, `node scripts/backup.mjs RUNTIME NEW_BACKUP_DIR`
