@@ -1,5 +1,14 @@
 const changeLogEntries = [
   {
+    version: '0.3.26',
+    title: 'Responsive invoice history and changelog layout',
+    changes: [
+      'Fixed narrow desktop layouts (around 978px–1120px) where buyer names and dates wrapped sharply and the Files column clipped past the table edge.',
+      'Compacted the history action buttons, prevented badges and short fields from splitting mid-word, and switched both History and Release Notes cleanly to stacked/card layouts below 1120px.',
+      'Tightened read-only action button spacing and removed a redundant history refresh on read-only sign-in.',
+    ],
+  },
+  {
     version: '0.3.25',
     title: 'Optional read-only workspace account',
     changes: [

@@ -552,3 +552,39 @@ test('read-only sessions land on history and hide write and admin controls', asy
   await expect(page.getByRole('button', { name: 'PDF', exact: true }).first()).toBeVisible()
   await expectNoHorizontalOverflow(page)
 })
+
+test('history table and changelog stay readable and unclipped at 978px and 1121px', async ({ page }) => {
+  await mockAuthenticatedApis(page)
+  await page.setViewportSize({ width: 978, height: 800 })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Version/ }).click()
+  await expect(page.getByRole('heading', { name: 'Update history' })).toBeVisible()
+  const changelogBox = await page.locator('.changelog-panel').boundingBox()
+  expect(changelogBox.width).toBeGreaterThan(800)
+  await expectNoHorizontalOverflow(page)
+
+  await page.getByRole('button', { name: /Back to workspace/ }).click()
+  await page.getByRole('button', { name: /^(Invoice )?History$/ }).click()
+  await expect(page.getByRole('heading', { name: 'Invoice History' })).toBeVisible()
+  await expect(page.locator('.history-table-wrap')).toBeHidden()
+  await expect(page.locator('.history-mobile-list')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+
+  await page.setViewportSize({ width: 1121, height: 800 })
+  await expect(page.locator('.history-table-wrap')).toBeVisible()
+  const tableCheck = await page.evaluate(() => {
+    const wrap = document.querySelector('.history-table-wrap').getBoundingClientRect()
+    const files = document.querySelector('.history-table tbody tr td:last-child').getBoundingClientRect()
+    const buyer = document.querySelector('.history-cell-buyer').getBoundingClientRect()
+    const pill = document.querySelector('.history-table .payment-pill').getBoundingClientRect()
+    return {
+      filesClipped: files.right > wrap.right + 1,
+      buyerWidth: Math.round(buyer.width),
+      pillHeight: Math.round(pill.height),
+    }
+  })
+  expect(tableCheck.filesClipped).toBe(false)
+  expect(tableCheck.buyerWidth).toBeGreaterThanOrEqual(175)
+  expect(tableCheck.pillHeight).toBeLessThanOrEqual(34)
+  await expectNoHorizontalOverflow(page)
+})

@@ -29,8 +29,12 @@ export function InvoiceHistory({
 }) {
   function renderActions(invoice) {
     const canDelete = !readOnly && deletableInvoiceKeys?.has(invoice.invoiceKey)
+    const actionsClass = [
+      'history-downloads',
+      readOnly ? 'history-downloads-readonly' : (!canDelete ? 'history-downloads-no-delete' : ''),
+    ].filter(Boolean).join(' ')
     return (
-      <div className={`history-downloads ${canDelete ? '' : 'history-downloads-no-delete'}`}>
+      <div className={actionsClass}>
         <button
           className="text-button history-action-preview"
           type="button"
@@ -189,25 +193,25 @@ export function InvoiceHistory({
               <tbody>
                 {filteredInvoiceHistory.map((invoice) => (
                   <tr key={invoice.invoiceNumber}>
-                    <td>
+                    <td className="history-cell-nowrap">
                       <strong>{invoice.invoiceNumber}</strong>
                       <small>{formatDisplayDateTime(invoice.createdAt)}</small>
                     </td>
-                    <td>{formatDisplayDate(invoice.invoiceDate)}</td>
-                    <td>
+                    <td className="history-cell-nowrap">{formatDisplayDate(invoice.invoiceDate)}</td>
+                    <td className="history-cell-buyer">
                       <strong>{invoice.buyerName}</strong>
                       <small>{invoice.buyerCode}</small>
                     </td>
-                    <td>{invoice.vehicleNumber}</td>
-                    <td>{invoice.lineCount}</td>
+                    <td className="history-cell-nowrap">{invoice.vehicleNumber}</td>
+                    <td className="history-cell-nowrap">{invoice.lineCount}</td>
                     <td className="history-total-cell">{formatMoney(invoice.total)}</td>
-                    <td>
+                    <td className="history-cell-nowrap">
                       <span className={`payment-pill ${invoice.isPaid ? 'payment-pill-paid' : 'payment-pill-unpaid'}`}>
                         {invoice.isPaid ? 'Paid' : 'Non paid'}
                       </span>
                       {invoice.paidAt ? <small>{formatDisplayDateTime(invoice.paidAt)}</small> : null}
                     </td>
-                    <td>
+                    <td className="history-cell-files">
                       {renderActions(invoice)}
                     </td>
                   </tr>

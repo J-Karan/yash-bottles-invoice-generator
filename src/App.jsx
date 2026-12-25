@@ -302,7 +302,8 @@ function App() {
       }
 
       try {
-        await Promise.all([refreshMasters(), refreshHistory()])
+        // Read-only switches to history view, whose effect already fetches the invoice list.
+        await (role === 'readonly' ? refreshMasters() : Promise.all([refreshMasters(), refreshHistory()]))
       } catch (loadErr) {
         console.error('Failed to load initial masters/history:', loadErr)
       }
