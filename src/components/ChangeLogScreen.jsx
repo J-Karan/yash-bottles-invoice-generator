@@ -1,5 +1,13 @@
 const changeLogEntries = [
   {
+    version: '0.3.25',
+    title: 'Optional read-only workspace account',
+    changes: [
+      'Added support for a separate optional read-only sign-in configured through environment variables.',
+      'Read-only accounts can browse history, preview saved invoices, and download Excel, PDF, and E-way JSON files while write, admin, and payment actions stay blocked.',
+    ],
+  },
+  {
     version: '0.3.24',
     title: 'Runtime modernization and dependency updates',
     changes: [

@@ -5,11 +5,12 @@ import fsSync from 'node:fs'
 import path from 'node:path'
 import { createAdminSession, extractBearerToken, invalidateAdminSession, requireAdmin } from './admin-session.js'
 import {
+  authenticateCredentials,
   createAppSession,
-  credentialsMatch,
   extractAppSessionToken,
   invalidateAppSession,
   requireAppSession,
+  requireWriteSession,
 } from './app-session.js'
 import { adminPassword, distDir, generatedExcelDir, generatedPdfDir } from './config.js'
 import { buildEwayBulkJson, readEwayReadiness } from './eway-core.js'
@@ -141,7 +142,8 @@ app.post('/api/auth/login', appLoginLimiter, async (req, res) => {
     const rawPassword = req.body?.password
     const username = typeof rawUsername === 'string' ? rawUsername.trim() : ''
     const password = typeof rawPassword === 'string' ? rawPassword : ''
-    if (!credentialsMatch(username, password)) {
+    const role = authenticateCredentials(username, password)
+    if (!role) {
       res.status(401).json({ error: 'Invalid username or password.' })
       return
     }
@@ -152,15 +154,15 @@ app.post('/api/auth/login', appLoginLimiter, async (req, res) => {
     }
 
     appLoginLimiter.reset(req)
-    const token = createAppSession()
-    res.json({ token, username })
+    const token = createAppSession(role)
+    res.json({ token, username, role })
   } catch (error) {
     sendErrorResponse(res, error)
   }
 })
 
-app.get('/api/auth/session', requireAppSession, (_req, res) => {
-  res.json({ ok: true })
+app.get('/api/auth/session', requireAppSession, (req, res) => {
+  res.json({ ok: true, role: req.appSessionRole })
 })
 
 app.post('/api/auth/logout', requireAppSession, (req, res) => {
@@ -177,7 +179,30 @@ const protectedStaticOptions = {
 }
 app.use('/downloads/excel', requireAppSession, express.static(generatedExcelDir, protectedStaticOptions))
 app.use('/downloads/pdf', requireAppSession, express.static(generatedPdfDir, protectedStaticOptions))
-app.use('/api', requireAppSession)
+app.use('/api', requireAppSession, enforceReadonlyAccess)
+
+function enforceReadonlyAccess(req, res, next) {
+  if (req.appSessionRole !== 'readonly') {
+    next()
+    return
+  }
+
+  // Default-deny for read-only sessions so new write or admin routes stay blocked automatically.
+  const isReadMethod = req.method === 'GET' || req.method === 'HEAD'
+  const pathLower = req.path.toLowerCase()
+  const allowed = isReadMethod && (
+    pathLower === '/masters' ||
+    pathLower === '/invoices/history' ||
+    /^\/invoices\/\d{1,6}-\d{4}-\d{2}$/.test(pathLower) ||
+    pathLower === '/eway/readiness' ||
+    /^\/eway\/invoices\/\d{1,6}-\d{4}-\d{2}\/bulk-json$/.test(pathLower)
+  )
+  if (!allowed) {
+    res.status(403).json({ error: 'Read-only account cannot perform this action.' })
+    return
+  }
+  next()
+}
 
 app.get('/api/masters', async (_req, res) => {
   try {
@@ -192,7 +217,7 @@ app.get('/api/masters', async (_req, res) => {
   }
 })
 
-app.post('/api/admin/login', adminLoginLimiter, async (req, res) => {
+app.post('/api/admin/login', requireWriteSession, adminLoginLimiter, async (req, res) => {
   try {
     await dbReady
     // Reject non-string passwords so arrays cannot coerce into a match.
@@ -316,7 +341,7 @@ app.get('/api/invoices/:invoiceKey', async (req, res) => {
   }
 })
 
-app.delete('/api/invoices/:invoiceKey', async (req, res) => {
+app.delete('/api/invoices/:invoiceKey', requireWriteSession, async (req, res) => {
   try {
     await dbReady
     const invoiceKey = normalizeInvoiceKey(req.params.invoiceKey)
@@ -327,7 +352,7 @@ app.delete('/api/invoices/:invoiceKey', async (req, res) => {
   }
 })
 
-app.post('/api/invoices/mark-paid', paymentLimiter, async (req, res) => {
+app.post('/api/invoices/mark-paid', requireWriteSession, paymentLimiter, async (req, res) => {
   try {
     await dbReady
     const result = await markUnpaidInvoicesPaid(req.body?.password, req.body?.batchRevision)
@@ -398,7 +423,7 @@ app.delete('/api/items/:itemCode', requireAdmin, async (req, res) => {
   }
 })
 
-app.post('/api/invoices/generate', async (req, res) => {
+app.post('/api/invoices/generate', requireWriteSession, async (req, res) => {
   try {
     await dbReady
     if (typeof req.body?.review !== 'string' || (!req.body.editInvoiceKey && !req.body.requestId)) {

@@ -46,6 +46,14 @@ if (!tlsCertFile && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
 }
 const appUsername = String(process.env.APP_USERNAME || 'jkaran').trim()
 const appPassword = requiredSecret('APP_PASSWORD')
+const readonlyUsername = String(process.env.READONLY_USERNAME || '').trim()
+const readonlyPassword = String(process.env.READONLY_PASSWORD || '').trim()
+if (Boolean(readonlyUsername) !== Boolean(readonlyPassword)) {
+  throw new Error('Set READONLY_USERNAME and READONLY_PASSWORD together.')
+}
+if (readonlyUsername && readonlyUsername === appUsername) {
+  throw new Error('READONLY_USERNAME must differ from APP_USERNAME.')
+}
 const adminPassword = requiredSecret('ADMIN_PASSWORD')
 const paymentPassword = requiredSecret('PAYMENT_PASSWORD')
 const invoiceServiceFee = Number(process.env.INVOICE_SERVICE_FEE || 120)
@@ -89,6 +97,8 @@ export {
   tlsKeyFile,
   appUsername,
   appPassword,
+  readonlyUsername,
+  readonlyPassword,
   adminPassword,
   paymentPassword,
   invoiceServiceFee,

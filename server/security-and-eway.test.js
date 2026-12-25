@@ -7,6 +7,8 @@ import { maxBagsPerLine } from './invoice-rules.js'
 process.env.ADMIN_PASSWORD ||= 'test-admin-password'
 process.env.APP_PASSWORD ||= 'test-app-password'
 process.env.PAYMENT_PASSWORD ||= 'test-payment-password'
+process.env.READONLY_USERNAME ||= 'test-readonly'
+process.env.READONLY_PASSWORD ||= 'test-readonly-password'
 
 describe('safeEqual', () => {
   it('matches identical secrets only', () => {
@@ -303,6 +305,110 @@ describe('request hardening', () => {
     assert.equal(safeExcelText('=HYPERLINK("https://bad.example")'), '\'=HYPERLINK("https://bad.example")')
     assert.equal(safeExcelText('@SUM(1,1)'), "'@SUM(1,1)")
     assert.equal(safeExcelText('Normal customer'), 'Normal customer')
+  })
+
+  it('enforces default-deny read-only access and blocks escalation even with valid secrets', async () => {
+    const fs = await import('node:fs/promises')
+    const path = await import('node:path')
+    const { generatedPdfDir } = await import('./config.js')
+    const fixtureFile = path.join(generatedPdfDir, 'readonly-check.pdf')
+    await fs.writeFile(fixtureFile, '%PDF-1.4\n%readonly\n')
+    try {
+      await withTestServer(async (baseUrl) => {
+        const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: process.env.READONLY_USERNAME,
+            password: process.env.READONLY_PASSWORD,
+          }),
+        })
+        assert.equal(loginRes.status, 200)
+        const loginData = await loginRes.json()
+        assert.equal(loginData.role, 'readonly')
+        const roToken = loginData.token
+        const roHeaders = { 'X-Invoice-Session': roToken }
+
+        try {
+          const sessionRes = await fetch(`${baseUrl}/api/auth/session`, { headers: roHeaders })
+          assert.equal(sessionRes.status, 200)
+          assert.deepEqual(await sessionRes.json(), { ok: true, role: 'readonly' })
+
+          // Allowed read routes
+          assert.equal((await fetch(`${baseUrl}/api/masters`, { headers: roHeaders })).status, 200)
+          const historyRes = await fetch(`${baseUrl}/api/invoices/history`, { headers: roHeaders })
+          assert.equal(historyRes.status, 200)
+          const historyData = await historyRes.json()
+          assert.ok(historyData.invoices.length > 0)
+          const sampleKey = historyData.invoices[0].invoiceKey
+          assert.equal((await fetch(`${baseUrl}/api/invoices/${sampleKey}`, { headers: roHeaders })).status, 200)
+          assert.equal((await fetch(`${baseUrl}/api/eway/readiness?key=${sampleKey}`, { headers: roHeaders })).status, 200)
+          const ewayRes = await fetch(`${baseUrl}/api/eway/invoices/${sampleKey}/bulk-json`, { headers: roHeaders })
+          assert.notEqual(ewayRes.status, 403)
+          assert.equal((await fetch(`${baseUrl}/downloads/pdf/readonly-check.pdf`, { headers: roHeaders })).status, 200)
+
+          // Blocked write, admin, payment, and unknown routes (even with real passwords and mixed case)
+          const blockedChecks = [
+            ['POST', '/api/invoices/generate', { buyerCode: 'B001', review: 'x', requestId: 'readonly-test-1' }],
+            ['DELETE', `/api/invoices/${sampleKey}`, {}],
+            ['POST', '/api/invoices/mark-paid', { password: process.env.PAYMENT_PASSWORD, batchRevision: 'x' }],
+            ['POST', '/api/admin/login', { password: process.env.ADMIN_PASSWORD }],
+            ['POST', '/API/ADMIN/LOGIN', { password: process.env.ADMIN_PASSWORD }],
+            ['GET', '/api/admin/session'],
+            ['GET', '/api/buyers'],
+            ['POST', '/api/buyers', { Buyer_Code: 'X1', Buyer_Name: 'Nope' }],
+            ['PUT', '/api/buyers/B001', { Buyer_Name: 'Nope' }],
+            ['DELETE', '/api/buyers/B001'],
+            ['GET', '/api/items'],
+            ['POST', '/api/items', { Item_Code: 'X1', Description: 'Nope' }],
+            ['PUT', '/api/items/I001', { Description: 'Nope' }],
+            ['DELETE', '/api/items/I001'],
+            ['POST', '/api/any-future-route', {}],
+          ]
+          for (const [method, reqPath, body] of blockedChecks) {
+            const response = await fetch(`${baseUrl}${reqPath}`, {
+              method,
+              headers: {
+                ...roHeaders,
+                ...(body ? { 'Content-Type': 'application/json' } : {}),
+              },
+              ...(body ? { body: JSON.stringify(body) } : {}),
+            })
+            assert.equal(response.status, 403, `expected 403 for readonly ${method} ${reqPath}, got ${response.status}`)
+          }
+
+          // Wrong password for readonly username fails with 401
+          const badRo = await fetch(`${baseUrl}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.44' },
+            body: JSON.stringify({ username: process.env.READONLY_USERNAME, password: 'wrong-password' }),
+          })
+          assert.equal(badRo.status, 401)
+        } finally {
+          const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: roHeaders })
+          assert.equal(logoutRes.status, 200)
+        }
+      })
+    } finally {
+      await fs.rm(fixtureFile, { force: true })
+    }
+  })
+
+  it('rejects partial or colliding readonly env config at startup', async () => {
+    const { spawnSync } = await import('node:child_process')
+    const partial = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./server/config.js')"], {
+      env: { ...process.env, READONLY_USERNAME: 'viewer', READONLY_PASSWORD: '' },
+      encoding: 'utf8',
+    })
+    assert.notEqual(partial.status, 0)
+    assert.match(partial.stderr, /READONLY_USERNAME and READONLY_PASSWORD/)
+
+    const collision = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./server/config.js')"], {
+      env: { ...process.env, APP_USERNAME: 'jkaran', READONLY_USERNAME: 'jkaran', READONLY_PASSWORD: 'some-password' },
+      encoding: 'utf8',
+    })
+    assert.notEqual(collision.status, 0)
+    assert.match(collision.stderr, /must differ from APP_USERNAME/)
   })
 
   it('rejects malformed invoice dates, vehicle numbers, and extreme bag counts', async () => {

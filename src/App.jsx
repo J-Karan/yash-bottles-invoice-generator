@@ -36,6 +36,8 @@ const appVersion = packageInfo.version
 
 function App() {
   const [appToken, setAppToken] = useState(getStoredAppToken)
+  const [appRole, setAppRole] = useState('operator')
+  const isReadOnly = appRole === 'readonly'
   const [appSessionChecking, setAppSessionChecking] = useState(Boolean(getStoredAppToken()))
   const [loginUsername, setLoginUsername] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
@@ -291,6 +293,14 @@ function App() {
         return
       }
 
+      const sessionData = await readResponseJson(response, '')
+      const role = sessionData?.role === 'readonly' ? 'readonly' : 'operator'
+      setAppRole(role)
+      if (role === 'readonly') {
+        clearAdminToken()
+        setActiveView('history')
+      }
+
       try {
         await Promise.all([refreshMasters(), refreshHistory()])
       } catch (loadErr) {
@@ -325,8 +335,14 @@ function App() {
         throw new Error(data.error || 'Login failed.')
       }
 
+      const role = data.role === 'readonly' ? 'readonly' : 'operator'
       window.sessionStorage.setItem('invoiceAppToken', data.token)
       setAppToken(data.token)
+      setAppRole(role)
+      if (role === 'readonly') {
+        clearAdminToken()
+        setActiveView('history')
+      }
       setLoginPassword('')
       setShowLoginPassword(false)
       setLoading(true)
@@ -354,6 +370,7 @@ function App() {
     window.sessionStorage.removeItem('invoiceAppToken')
     window.sessionStorage.removeItem('invoiceAdminToken')
     setAppToken('')
+    setAppRole('operator')
     clearAdminToken()
     setBuyers([])
     setItems([])
@@ -1126,12 +1143,13 @@ function App() {
         activeView={activeView}
         setActiveView={view => requestNavigation(() => setActiveView(view))}
         busy={workspaceBusy}
+        readOnly={isReadOnly}
         adminToken={adminToken}
         onAdminLogout={() => requestNavigation(handleAdminLogout)}
         onAppLogout={() => requestNavigation(() => requestNavigation(handleAppLogout, 'discardInvoice'))}
       />
 
-      {mastersError || (!buyers.length || !items.length) ? (
+      {!isReadOnly && (mastersError || (!buyers.length || !items.length)) ? (
         <section className="panel master-recovery" aria-label="Master data status">
           <p role="alert">{mastersError || 'Add at least one buyer and item before creating an invoice.'}</p>
           <button className="secondary-button" type="button" disabled={mastersRefreshing} onClick={refreshMasters}>
@@ -1140,7 +1158,7 @@ function App() {
         </section>
       ) : null}
 
-      {activeView === 'invoice' ? (
+      {!isReadOnly && activeView === 'invoice' ? (
         <section className="content-grid">
           <form className="panel form-panel" onSubmit={handleSubmit}>
             <div className="panel-header">
@@ -1535,7 +1553,7 @@ function App() {
         </section>
       ) : null}
 
-      {activeView === 'history' ? (
+      {activeView === 'history' || isReadOnly ? (
         <InvoiceHistory
           deletableInvoiceKeys={deletableInvoiceKeys}
           ewayError={ewayError}
@@ -1562,9 +1580,10 @@ function App() {
           onPageChange={offset => refreshHistory({ offset })}
           onOpenPreview={openInvoicePreview}
           previewLoading={previewLoadingKey}
+          readOnly={isReadOnly}
         />
       ) : null}
-      {activeView === 'history' && paymentReview ? (
+      {!isReadOnly && activeView === 'history' && paymentReview ? (
         <PaymentModal
           paymentSummary={paymentReview}
           paymentPasswordInput={paymentPasswordInput}
@@ -1593,7 +1612,7 @@ function App() {
         onDiscard={() => finishNavigation(true)} onSave={pendingNavigation === 'discardInvoice' ? null : saveBeforeNavigation}
       /> : null}
 
-      {(activeView === 'buyers' || activeView === 'items') && !adminToken ? (
+      {!isReadOnly && (activeView === 'buyers' || activeView === 'items') && !adminToken ? (
         <AdminAuthPanel
           adminPasswordInput={adminPasswordInput}
           setAdminPasswordInput={setAdminPasswordInput}
@@ -1605,7 +1624,7 @@ function App() {
         />
       ) : null}
 
-      {activeView === 'buyers' && adminToken ? (
+      {!isReadOnly && activeView === 'buyers' && adminToken ? (
         <AdminBuyerPanel
           buyerError={buyerError}
           buyerForm={buyerForm}
@@ -1622,7 +1641,7 @@ function App() {
           setBuyerSearch={setBuyerSearch}
         />
       ) : null}
-      {activeView === 'items' && adminToken ? (
+      {!isReadOnly && activeView === 'items' && adminToken ? (
         <AdminItemPanel
           editingItemCode={editingItemCode}
           filteredItems={filteredItems}

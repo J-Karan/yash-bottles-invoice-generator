@@ -25,10 +25,12 @@ export function InvoiceHistory({
   previewLoading,
   pagination = { offset: 0, limit: 50, total: 0 },
   onPageChange,
+  readOnly = false,
 }) {
   function renderActions(invoice) {
+    const canDelete = !readOnly && deletableInvoiceKeys?.has(invoice.invoiceKey)
     return (
-      <div className={`history-downloads ${deletableInvoiceKeys?.has(invoice.invoiceKey) ? '' : 'history-downloads-no-delete'}`}>
+      <div className={`history-downloads ${canDelete ? '' : 'history-downloads-no-delete'}`}>
         <button
           className="text-button history-action-preview"
           type="button"
@@ -39,17 +41,19 @@ export function InvoiceHistory({
         >
           {(previewLoading === invoice.invoiceKey || (previewLoading === true && historyActionBusyKey === invoice.invoiceKey)) ? 'Loading...' : 'Preview'}
         </button>
-        <button
-          className="text-button history-action-edit"
-          type="button"
-          aria-label={`Edit invoice ${invoice.invoiceNumber}`}
-          title={`Edit invoice ${invoice.invoiceNumber}`}
-          onClick={() => loadInvoiceForEdit(invoice)}
-          disabled={historyActionBusyKey === invoice.invoiceKey}
-        >
-          {historyActionBusyKey === invoice.invoiceKey ? 'Opening...' : 'Edit'}
-        </button>
-        {deletableInvoiceKeys?.has(invoice.invoiceKey) ? (
+        {!readOnly ? (
+          <button
+            className="text-button history-action-edit"
+            type="button"
+            aria-label={`Edit invoice ${invoice.invoiceNumber}`}
+            title={`Edit invoice ${invoice.invoiceNumber}`}
+            onClick={() => loadInvoiceForEdit(invoice)}
+            disabled={historyActionBusyKey === invoice.invoiceKey}
+          >
+            {historyActionBusyKey === invoice.invoiceKey ? 'Opening...' : 'Edit'}
+          </button>
+        ) : null}
+        {canDelete ? (
           <button
             className="text-button history-action-delete"
             type="button"
@@ -96,14 +100,16 @@ export function InvoiceHistory({
           <p>Review invoices and downloads. Payment tracking below covers invoice-generation service fees.</p>
         </div>
         <div className="panel-actions">
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={onOpenPaymentModal}
-            disabled={markingPaid || paymentSummary.unpaidInvoices === 0}
-          >
-            {markingPaid ? 'Marking paid...' : 'Mark Paid'}
-          </button>
+          {!readOnly ? (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={onOpenPaymentModal}
+              disabled={markingPaid || paymentSummary.unpaidInvoices === 0}
+            >
+              {markingPaid ? 'Marking paid...' : 'Mark Paid'}
+            </button>
+          ) : null}
           <button
             className="secondary-button"
             type="button"

@@ -1,5 +1,5 @@
 import { invalidateAdminForApp } from './admin-session.js'
-import { appPassword, appUsername } from './config.js'
+import { appPassword, appUsername, readonlyPassword, readonlyUsername } from './config.js'
 import { safeEqual } from './secret-utils.js'
 import crypto from 'node:crypto'
 
@@ -8,7 +8,7 @@ const cleanupIntervalMs = 1000 * 60 * 15
 const appSessions = new Map()
 let lastCleanupAt = 0
 
-function createAppSession() {
+function createAppSession(role = 'operator') {
   pruneExpiredAppSessions()
   if (appSessions.size >= 5000) {
     let count = 0
@@ -19,7 +19,8 @@ function createAppSession() {
     }
   }
   const token = crypto.randomBytes(32).toString('hex')
-  appSessions.set(token, Date.now() + sessionTtlMs)
+  const normalizedRole = role === 'readonly' ? 'readonly' : 'operator'
+  appSessions.set(token, { role: normalizedRole, expiry: Date.now() + sessionTtlMs })
   return token
 }
 
@@ -49,15 +50,24 @@ function requireAppSession(req, res, next) {
     return
   }
 
-  const expiry = appSessions.get(token)
-  if (!expiry || expiry < Date.now()) {
+  const session = appSessions.get(token)
+  if (!session || session.expiry < Date.now()) {
     invalidateAppSession(token)
     res.status(401).json({ error: 'Session expired. Log in again.' })
     return
   }
 
-  appSessions.set(token, Date.now() + sessionTtlMs)
+  session.expiry = Date.now() + sessionTtlMs
   req.appSessionToken = token
+  req.appSessionRole = session.role
+  next()
+}
+
+function requireWriteSession(req, res, next) {
+  if (req.appSessionRole !== 'operator') {
+    res.status(403).json({ error: 'Read-only account cannot perform this action.' })
+    return
+  }
   next()
 }
 
@@ -66,7 +76,7 @@ function pruneExpiredAppSessions(now = Date.now()) {
     return
   }
 
-  for (const [token, expiry] of appSessions.entries()) {
+  for (const [token, { expiry }] of appSessions.entries()) {
     if (expiry < now) {
       invalidateAppSession(token)
     }
@@ -78,14 +88,27 @@ function getAppSessionCount() {
   return appSessions.size
 }
 
+function authenticateCredentials(username, password) {
+  // Compare both accounts unconditionally so timing does not leak which username matched.
+  const operatorUserOk = safeEqual(username, appUsername)
+  const operatorPassOk = safeEqual(password, appPassword)
+  const readonlyUserOk = readonlyUsername ? safeEqual(username, readonlyUsername) : false
+  const readonlyPassOk = readonlyPassword ? safeEqual(password, readonlyPassword) : false
+  if (operatorUserOk && operatorPassOk) {
+    return 'operator'
+  }
+  if (readonlyUserOk && readonlyPassOk) {
+    return 'readonly'
+  }
+  return null
+}
+
 function credentialsMatch(username, password) {
-  // Compare both unconditionally so a wrong username cannot be confirmed by timing.
-  const userOk = safeEqual(username, appUsername)
-  const passOk = safeEqual(password, appPassword)
-  return userOk && passOk
+  return authenticateCredentials(username, password) !== null
 }
 
 export {
+  authenticateCredentials,
   createAppSession,
   credentialsMatch,
   extractAppSessionToken,
@@ -93,4 +116,5 @@ export {
   invalidateAppSession,
   pruneExpiredAppSessions,
   requireAppSession,
+  requireWriteSession,
 }

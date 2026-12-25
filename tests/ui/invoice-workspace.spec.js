@@ -534,3 +534,21 @@ test('mobile layout keeps invoice and history actions reachable', async ({ page 
   await expectNoHorizontalOverflow(page)
   await page.screenshot({ path: testInfo.outputPath('mobile-history-view.png'), fullPage: true })
 })
+
+test('read-only sessions land on history and hide write and admin controls', async ({ page }) => {
+  await mockAuthenticatedApis(page)
+  await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, role: 'readonly' } }))
+  await page.goto('/')
+
+  await expect(page.getByRole('heading', { name: 'Invoice History' })).toBeVisible()
+  await expect(page.getByText('Read-only', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Mark Paid/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Edit invoice/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Delete invoice/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Manage Buyers/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Manage Items/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Preview invoice 001\/2026-27/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Excel', exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'PDF', exact: true }).first()).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+})
